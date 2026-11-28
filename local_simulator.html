@@ -779,6 +779,12 @@ const FINDING_DEFS = {
   lra: { ja: '左腎動脈（L.RA）', en: 'Left renal artery (L.RA)', tag: 'L.RA' },
   rrv: { ja: '右腎静脈（R.RV）', en: 'Right renal vein (R.RV)', tag: 'R.RV', any: ['rrv', 'renalVein'] }
 };
+// 実CTに写っていないため、解剖に沿って補った構造（手で置いた中心線・計算で作った腎の髄質と弓状動脈）。
+// 名前を黄色で出して、CTのラベルから出した構造と見分けられるようにする。BodyParts3D の肝内の枝や肝区域は、別の人の実データを
+// このCTの肝に合わせて変形したもので推定ではないので含めない。
+const ESTIMATED_FIDS = new Set(['pd', 'cbd', 'chd', 'ligTeres', 'ligVenosum', 'medulla', 'arcuate']);
+const ESTIMATED_COLOR = '#e3b341';
+function isEstimatedFid(fid) { return atlasReady() && ESTIMATED_FIDS.has(fid); }
 function findingFids(id) { return FINDING_DEFS[id] && FINDING_DEFS[id].any ? FINDING_DEFS[id].any : [id]; }
 function findingTag(fid) {
   const def = FINDING_DEFS[fid];
@@ -2695,7 +2701,7 @@ function openSchemaWindow(initialKind) {
     #tbFindingsTitle{color:#79c0ff;font-weight:bold;font-size:13px;margin:0 0 6px}
     #tbFindings{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr;gap:2px}
     #tbFindings li{color:#8b949e;font-size:13px;line-height:1.5}#tbFindings li.seen{color:#e6edf3}#tbFindings li.hard:not(.seen){color:#6e7681;font-style:italic}#tbFindings li.hard:not(.seen) .mark{color:#d29922}
-    #tbHardNote{color:#8b949e;font-size:12px;line-height:1.5;margin:6px 0 0}
+    #tbHardNote,#tbEstNote{color:#8b949e;font-size:12px;line-height:1.5;margin:6px 0 0}#tbFindings li.estimated.seen{color:#e3b341}
     #tbFindings .mark{display:inline-block;width:1.3em;color:#3fb950;font-weight:bold}
     #tbEmpty{color:#8b949e;font-size:13px;line-height:1.6}
   </style></head><body><h1 id="schemaWindowTitle"></h1><nav>
@@ -2703,7 +2709,7 @@ function openSchemaWindow(initialKind) {
   </nav><section id="textbookDetail"><div id="tbEmpty"></div><div id="tbMain"><div id="tbHead"><h2 id="tbTitle"></h2><span id="tbScore"></span></div>
 <div id="tbSteps"></div><p id="tbNote"></p>
     <div id="tbBody"><div><canvas id="tbCanvas" width="600" height="420"></canvas><div id="tbCaption"></div></div>
-    <div><div id="tbFindingsTitle"></div><ul id="tbFindings"></ul><p id="tbHardNote"></p></div></div></div></section><div id="schemaReadout"></div><div id="referenceViewControls"></div><div id="schemaTargets"></div><div id="diagramGrid" class="diagram-grid">
+    <div><div id="tbFindingsTitle"></div><ul id="tbFindings"></ul><p id="tbEstNote"></p><p id="tbHardNote"></p></div></div></div></section><div id="schemaReadout"></div><div id="referenceViewControls"></div><div id="schemaTargets"></div><div id="diagramGrid" class="diagram-grid">
     <div><div id="firstTitle" class="diagram-title"></div><div id="liverViewControls"><button data-liver-view="hepatic" class="active"></button><button data-liver-view="portal"></button></div><canvas id="schemaDisplay" width="380" height="290"></canvas><div id="liverViewHint"></div></div>
     <div id="secondDiagram"><div id="secondTitle" class="diagram-title"></div><canvas id="schemaVascularDisplay" width="290" height="220"></canvas></div>
   </div><p id="schemaCaution"></p></body></html>`);
@@ -2871,10 +2877,16 @@ function updateTextbookDetail(doc, changed) {
     doc.getElementById('tbFindingsTitle').textContent = ja ? 'この断面の所見（今のエコーに出ているものに ✓）' : 'Findings of this view (✓ = in the current image)';
     doc.getElementById('tbFindings').replaceChildren(...items.map(f => {
       const li = doc.createElement('li'); li.dataset.finding = f.id; li.classList.toggle('hard', f.hard);
+      li.classList.toggle('estimated', findingFids(f.id).some(isEstimatedFid));
       const mark = doc.createElement('span'); mark.className = 'mark';
       const label = doc.createElement('span'); label.textContent = ja ? FINDING_DEFS[f.id].ja : FINDING_DEFS[f.id].en;
       li.append(mark, label); return li;
     }));
+    const estNote = doc.getElementById('tbEstNote');
+    estNote.style.display = items.some(f => findingFids(f.id).some(isEstimatedFid)) ? 'block' : 'none';
+    estNote.textContent = ja
+      ? '黄色の名前：CTに写らないため、解剖に沿って補った構造です（主膵管・総胆管などの細い管は線として置き、腎の髄質と弓状動脈は計算で作っています）。'
+      : 'Yellow names: structures not visible on the CT, added along the anatomy (thin ducts such as the main pancreatic duct and CBD are placed as lines; the renal medulla and arcuate dots are computed).';
     const hardNote = doc.getElementById('tbHardNote');
     hardNote.style.display = items.some(f => f.hard) ? 'block' : 'none';
     hardNote.textContent = ja
@@ -4381,7 +4393,7 @@ function drawCurrentSection() {
     const label = findingTag(key), px = a.x / a.n * 2, py = a.y / a.n * 2;
     const width = g.measureText(label).width + 8;
     g.fillStyle = 'rgba(9,12,16,0.82)'; g.fillRect(px - width/2, py - 10, width, 14);
-    g.fillStyle = '#f0f6fc'; g.fillText(label, px, py + 1);
+    g.fillStyle = isEstimatedFid(key) ? ESTIMATED_COLOR : '#f0f6fc'; g.fillText(label, px, py + 1);
   });
 }
 
@@ -4626,6 +4638,7 @@ function toggleProbeGeometry() { applyProbeGeometry(probeGeometryMode === 'textb
 applyProbeGeometry(probeGeometryMode);
 const organCentroids = new Map();
 const findingCentroids = new Map();
+let lastEstimatedShown = false;   // 今の画像内ラベルに、補った構造（黄色）があるか
 
 // 肝の外面と区域の接触面を、同じ3D区域関数から疎な点群として作る。
 // 解剖シェーマは模式的な斜投影で、診断用の区域判定ではない。
@@ -4940,7 +4953,7 @@ function renderEcho(time) {
       const order = new Map();
       if (textbookStep) textbookStep.findings.forEach((id, i) => findingFids(id).forEach(fid => { if (!order.has(fid)) order.set(fid, i); }));
       ctx.font = 'bold 12px sans-serif';
-      const placed = [];
+      const placed = []; let estimatedShown = false;
       const rank = ([fid, acc]) => (FINDING_DEFS[fid].segment ? 1e6 : 0) + (textbookStep ? order.get(fid) : -acc.count);
       Array.from(findingCentroids).filter(([fid, acc]) => (textbookStep ? order.has(fid) : true) && acc.count >= findingMinSamples(fid) && findingTag(fid))
         .sort((a, b) => rank(a) - rank(b))
@@ -4951,10 +4964,12 @@ function renderEcho(time) {
           if (placed.some(o => box.x < o.x + o.w + 2 && box.x + box.w + 2 > o.x && box.y < o.y + o.h + 2 && box.y + box.h + 2 > o.y)) return;
           placed.push(box);
           if (!segment) { ctx.fillStyle = 'rgba(13, 17, 23, 0.78)'; ctx.fillRect(box.x, box.y, box.w, box.h); }
-          ctx.fillStyle = segment ? '#d2a8ff' : '#79c0ff';
+          const estimated = isEstimatedFid(fid); if (estimated) estimatedShown = true;
+          ctx.fillStyle = segment ? '#d2a8ff' : estimated ? ESTIMATED_COLOR : '#79c0ff';
           ctx.textAlign = 'center'; ctx.fillText(label, tx, ty); ctx.textAlign = 'left';
         });
-    }
+      lastEstimatedShown = estimatedShown;
+    } else lastEstimatedShown = false;
     const scanMode = ZONE_PROBE_BASES[state.selectedZone] ? (state.lang === 'ja' ? '肋間走査' : 'Intercostal') : Math.abs(state.yaw) > 45 ? t('scanLong') : t('scanTrans');
     updateViewStatus();
     document.getElementById('hudLeft').innerHTML = `SCHEMATIC PROBE<br>DEPTH: 15.0 cm<br>GAIN: ${Math.round(state.gain)} (simulated)`;
@@ -4962,16 +4977,18 @@ function renderEcho(time) {
     // 下の帯の一覧も、特定できた構造の名前だけ（多く映っている順、区域名は除く）
     const labels = Array.from(findingCentroids).filter(([fid, acc]) => acc.count >= findingMinSamples(fid) && FINDING_DEFS[fid] && !FINDING_DEFS[fid].segment)
       .sort((a, b) => b[1].count - a[1].count).slice(0, 8).map(([fid]) => state.lang === 'ja' ? FINDING_DEFS[fid].ja : FINDING_DEFS[fid].en);
+    // 黄色の名前の意味（画像内ラベルに出ているときだけ添える）
+    const estimatedNote = lastEstimatedShown ? (state.lang === 'ja' ? '  ·  黄色の名前＝CTに写らないため解剖に沿って補った構造' : '  ·  Yellow names = structures not visible on the CT, added along the anatomy') : '';
     if (textbookStep) {
       const view = TEXTBOOK_VIEWS[state.textbookView], ja = state.lang === 'ja';
       const seen = textbookStep.findings.filter(id => findingFids(id).some(fid => (findingCentroids.get(fid)?.count || 0) >= findingMinSamples(fid)));
       // 傾けの段階がある断面（肝）は、段階を選べる場所（別画面）を添える。
       const stepHint = view.steps.length > 1
         ? (ja ? `  ·  ${textbookStep.ja}（傾け方の段階は「解剖シェーマを別画面で見る」で選べます）` : `  ·  ${textbookStep.en} (choose the tilt steps in “Open Anatomy Window”)`) : '';
-      document.getElementById('organLegend').textContent = `${ja ? view.ja : view.en}  ${ja ? 'この断面の所見' : 'Findings of this view'} ${seen.length} / ${textbookStep.findings.length}${stepHint}`;
-    } else document.getElementById('organLegend').textContent = labels.length > 0
+      document.getElementById('organLegend').textContent = `${ja ? view.ja : view.en}  ${ja ? 'この断面の所見' : 'Findings of this view'} ${seen.length} / ${textbookStep.findings.length}${stepHint}${estimatedNote}`;
+    } else document.getElementById('organLegend').textContent = (labels.length > 0
       ? `${atlasReady() ? (state.lang === 'ja' ? '実CT（1名分）上の描出（目標視野との一致は未検証）: ' : 'Real-CT anatomy (one person; target view not validated): ') : (state.lang === 'ja' ? '模式モデル上の描出（目標視野との一致は未検証）: ' : 'Schematic model output (target view not validated): ')}${labels.join(' / ')}`
-      : (state.lang === 'ja' ? (atlasReady() ? '実CT上の描出なし' : '模式モデル上の描出なし') : (atlasReady() ? 'No structures in the real-CT anatomy' : 'No structures in schematic model'));
+      : (state.lang === 'ja' ? (atlasReady() ? '実CT上の描出なし' : '模式モデル上の描出なし') : (atlasReady() ? 'No structures in the real-CT anatomy' : 'No structures in schematic model'))) + estimatedNote;
   }
 
   const bCanvas = document.getElementById('bodyCanvas');

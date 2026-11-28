@@ -1256,10 +1256,19 @@ class AtlasAnatomyTest(BrowserTestBase):
           await new Promise(r => setTimeout(r, 800));
           return document.getElementById('organLegend').textContent; }""")
         names = set(self.page.evaluate("Object.values(FINDING_DEFS).map(d => d.ja)"))
-        items = legend.split(': ', 1)[1].split(' / ')
+        items = legend.split('  ·  ')[0].split(': ', 1)[1].split(' / ')
         self.assertTrue(items)
         self.assertEqual([i for i in items if i not in names], [])
         self.assertNotIn('腹部大動脈(Ao)', legend)   # 描き方の分類の名前（ORGAN_NAMES）は出さない
+        self.assertEqual(self.errors, [])
+
+    def test_structures_added_along_the_anatomy_are_named_in_yellow(self):
+        # CTに写らず補った構造（手で置いた管・計算で作った腎の髄質）は黄色の名前。BodyParts3D の肝内の枝は含めない
+        self.open_atlas('?anatomy=atlas&schema=off')
+        self.assertEqual(self.page.evaluate("['pd', 'cbd', 'medulla', 'p2', 'mhv', 'ao'].map(isEstimatedFid)"), [True, True, True, False, False, False])
+        legend = self.page.evaluate("""async () => { selectTextbookView('pan_head'); await new Promise(r => setTimeout(r, 800));
+          return document.getElementById('organLegend').textContent; }""")
+        self.assertIn('黄色の名前', legend)
         self.assertEqual(self.errors, [])
 
     def test_spleen_views_use_a_probe_on_the_left_side_of_the_body(self):
