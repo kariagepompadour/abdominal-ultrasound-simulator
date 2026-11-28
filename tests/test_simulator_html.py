@@ -1122,7 +1122,7 @@ class AtlasAnatomyTest(BrowserTestBase):
             if (seg.path.fid !== 'pd' && seg.path.fid !== 'cbd') continue;
             for (let t = 0; t <= 1; t += 0.25) {
               const p = seg.start.map((v, k) => v + seg.delta[k] * t), c = atlasClass(...p), v = atlasSample(...p);
-              if (v.fid === seg.path.fid && (seg.path.fid === 'pd' ? c !== 12 : [19, 22, 32].includes(c))) bad.push([seg.path.fid, c]);
+              if (v.fid === seg.path.fid && (seg.path.fid === 'pd' ? c !== 12 : [19, 22, 32, 56, 57].includes(c))) bad.push([seg.path.fid, c]);
             }
           }
           return bad; }''')
@@ -1207,6 +1207,22 @@ class AtlasAnatomyTest(BrowserTestBase):
                 self.assertGreaterEqual(counts.get('diaphragm', {}).get('n', 0), 12)
         # 肝・脾を通って肺に入ると鏡面像、胸壁からすぐ肺に入ると A ライン
         self.assertEqual(self.page.evaluate("[diaphragmMirrorWeight(0.3), diaphragmMirrorWeight(1.5), diaphragmMirrorWeight(4)]"), [0, 0.5, 1])
+        self.assertEqual(self.errors, [])
+
+    def test_real_ct_has_antrum_gastric_gas_colon_ribs_and_ligamentum_venosum(self):
+        # atlas/ts_gi_bone.py（TotalSegmentator）で分けた胃前庭部・胃のガス・結腸・肋骨と、区域の境に置いた静脈管索
+        self.open_atlas('?anatomy=atlas&schema=off')
+        classes = self.page.evaluate("() => [...new Set(ATLAS.data)].sort((a, b) => a - b)")
+        for c in (56, 57, 58, 59, 60, 61):
+            with self.subTest(cls=c):
+                self.assertIn(c, classes)
+        for view, step, fid in (('liver_hv', 'umb', 'ligVenosum'), ('liver_ivc_s4', 'caudate', 'antrum'), ('spl_long', 'base', 'ribShadow'),
+                                ('bil_ic', 'base', 'colon'), ('vas_sv', 'base', 'bowelGas')):
+            n = self.page.evaluate(f"() => {{ selectTextbookView('{view}', '{step}'); const c = textbookFindingCounts(true); return Math.max(0, ...findingFids('{fid}').map(f => c[f]?.n || 0)); }}")
+            with self.subTest(view=view, fid=fid):
+                self.assertGreaterEqual(n, 12)
+        # 肋骨は椎体（spine）とは別の所見
+        self.assertEqual(self.page.evaluate("[ATLAS_LOOK[59][4], ATLAS_LOOK[4][4]]"), ['ribShadow', 'spine'])
         self.assertEqual(self.errors, [])
 
     def test_spleen_views_use_a_probe_on_the_left_side_of_the_body(self):

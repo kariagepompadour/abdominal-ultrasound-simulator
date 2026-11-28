@@ -540,7 +540,7 @@ const ATLAS_TEXTBOOK_ANCHORS = {
   liver_pv: { pos: [-4.23, 8.25], base: { yaw: -39.8, pitch: 39.7, roll: 7.2 } },
   liver_ic: { pos: [-4.49, 4.41], base: { yaw: 27.9, pitch: -14.6, roll: 9.9 } },
   liver_ao_long: { pos: [3.98, 2.93], base: { yaw: 79, pitch: -7.2, roll: 7.6 } },
-  liver_ivc_s4: { pos: [-0.28, 2.71], base: { yaw: 84.8, pitch: -20.1, roll: 6.9 } },
+  liver_ivc_s4: { pos: [-0.27, 2.64], base: { yaw: 85.2, pitch: -20.5, roll: 6.5 } },
   liver_ivc_rl: { pos: [-0.81, 4.49], base: { yaw: 83.1, pitch: -13, roll: 6.7 } },
   // 脾・胆道・膵：基本の位置ではシェーマ準拠の像を出す。基準の位置・角度は、そこから動かしたときに実CTで同じ臓器が見え、
   // 皮下の肋骨・ガスの陰影が少ない所を探索で選んだ（tools の psearch。上の肝と同じ決め方）。
@@ -745,7 +745,7 @@ const FINDING_DEFS = {
   psoas: { ja: '腸腰筋', en: 'Iliopsoas muscle', tag: { ja: '腸腰筋', en: 'Psoas' } },
   renalArtery: { ja: '腎洞内の腎動脈', en: 'Renal artery in the sinus', tag: { ja: '腎動脈', en: 'Renal a.' }, any: ['renalArtery', 'rra', 'lra'] },
   renalVein: { ja: '腎洞内の腎静脈', en: 'Renal vein in the sinus', tag: { ja: '腎静脈', en: 'Renal v.' }, any: ['renalVein', 'rrv', 'lrv'] },
-  bowelGas: { ja: '消化管ガス像', en: 'Bowel gas', tag: { ja: 'ガス', en: 'Gas' } },
+  bowelGas: { ja: '消化管ガス像', en: 'Bowel gas', tag: { ja: 'ガス', en: 'Gas' }, any: ['bowelGas', 'gas', 'colon'] },
   pancTail: { ja: '膵尾部', en: 'Pancreatic tail', tag: { ja: '膵尾部', en: 'Panc. tail' }, any: ['pancTail', 'pancreas'] },
   chd: { ja: '総肝管', en: 'Common hepatic duct', tag: { ja: '総肝管', en: 'CHD' } },
   antrum: { ja: '胃前庭部（横断像）', en: 'Gastric antrum (cross-section)', tag: { ja: '胃前庭部', en: 'Antrum' } },
@@ -2317,8 +2317,8 @@ function updateDataCredit() {
   // 肝の区域（解剖データに含まれる）は BodyParts3D 由来なので、肝内血管のファイルを読めなかったときも BodyParts3D の表記を出す
   const ccLink = '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>';
   el.innerHTML = state.lang === 'ja'
-    ? `解剖：SPL Abdominal Atlas（Talos, Jakab, Kikinis 2015）の改変版・3D Slicer License（${link}）。研究・教育用で、臨床には使えません。` + ` ${ATLAS.bodyParts3d ? '肝内の血管・胆管・区域' : '肝の区域'}：BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International（${ccLink}、変形して使用、${bpLink}）。肺・十二指腸・食道・肋軟骨・横隔膜：同じCTから TotalSegmentator（Wasserthal ほか 2023、Apache-2.0）で抽出。`
-    : `Anatomy: modified from the SPL Abdominal Atlas (Talos, Jakab, Kikinis 2015), 3D Slicer License (${link}). For research and education only; not for clinical use.` + ` ${ATLAS.bodyParts3d ? 'Intrahepatic vessels, bile ducts and segments' : 'Liver segments'}: BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International (${ccLink}; deformed; ${bpLink}). Lung, duodenum, oesophagus, costal cartilage and diaphragm: extracted from the same CT with TotalSegmentator (Wasserthal et al. 2023, Apache-2.0).`;
+    ? `解剖：SPL Abdominal Atlas（Talos, Jakab, Kikinis 2015）の改変版・3D Slicer License（${link}）。研究・教育用で、臨床には使えません。` + ` ${ATLAS.bodyParts3d ? '肝内の血管・胆管・区域' : '肝の区域'}：BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International（${ccLink}、変形して使用、${bpLink}）。肺・十二指腸・食道・肋軟骨・横隔膜、胃前庭部・胃のガス・結腸・肋骨の区別：同じCTから TotalSegmentator（Wasserthal ほか 2023、Apache-2.0）で抽出。`
+    : `Anatomy: modified from the SPL Abdominal Atlas (Talos, Jakab, Kikinis 2015), 3D Slicer License (${link}). For research and education only; not for clinical use.` + ` ${ATLAS.bodyParts3d ? 'Intrahepatic vessels, bile ducts and segments' : 'Liver segments'}: BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International (${ccLink}; deformed; ${bpLink}). Lung, duodenum, oesophagus, costal cartilage and diaphragm, and the gastric antrum, gastric gas, colon and ribs: extracted from the same CT with TotalSegmentator (Wasserthal et al. 2023, Apache-2.0).`;
 }
 function applyLanguage() {
   updateDataCredit();
@@ -3861,7 +3861,7 @@ async function loadAtlas() {
       if (vesselResponse.ok) {
         const lines = await vesselResponse.json();
         buildAtlasVessels(lines.filter(line => line.fid !== 'cbd').map(line => ({ key: line.key, fid: line.fid, pts: line.p, r: line.r, solid: line.solid }))
-          .concat(ATLAS_DUCT_PATHS));
+          .concat(ATLAS_DUCT_PATHS, [ATLAS_LIG_VENOSUM]));
         ATLAS.bodyParts3d = true;
       }
     } catch (error) { console.warn('BodyParts3D vessels unavailable; using hand-placed vessels.', error); }
@@ -3978,6 +3978,11 @@ const ATLAS_LOOK = {
   26: [140, 0, 0, 'stomachWall', 'eso'],
   // 横隔膜（atlas/ts_diaphragm.py：TotalSegmentator の胸腔と腹腔の境）。肝・脾の奥で肺に入ると鏡面像（renderEcho）
   55: [200, 0, 0, 'diaphragm', 'diaphragm'],
+  // atlas/ts_gi_bone.py（TotalSegmentator）：胃前庭部（十二指腸球部から 4 cm 以内）・胃のガス・結腸・肋骨を分けた
+  56: [150, 0, 0, 'stomachWall', 'antrum'], 57: [32, 0, 0.12, 'bowelWall', 'antrum'], 63: [215, 0.82, 0, 'gas', 'antrum'],
+  58: [215, 0.82, 0, 'gas', 'fundusGas'], 64: [215, 0.82, 0, 'gas', 'stomach'],
+  60: [215, 0.82, 0, 'gas', 'colon'], 61: [140, 0, 0, 'bowelWall', 'colon'],
+  59: [215, 1.0, 0, 'spine', 'ribShadow'],
   51: [15, 0, 0.15, 'pv', 'smv'], 52: [15, 0, 0.15, 'ivc', 'lrv'], 53: [12, 0, 0.2, 'ao', 'lra'], 54: [64, 0, 0, null, 'psoas'],
   48: [12, 0, 0.2, 'ao', 'iliacArtery'], 49: [15, 0, 0.15, 'ivc', 'iliacVein'], 50: [12, 0, 0.2, 'ao', null]
 };
@@ -4009,12 +4014,19 @@ const ATLAS_VESSEL_PATHS = [
   { name: 'P4', key: 'pv', fid: 'p4', radius: 0.22, points: [[-2.65, 3.3, 7.0], [-3.4, 3.4, 6.6], [-4.2, 3.2, 6.0]] },
   { name: 'Lig. teres', key: 'ligTeres', fid: 'ligTeres', radius: 0.32, solid: true, points: [ATLAS_UP_TIP, [-2.6, 3.6, 5.2], [-2.4, 4.6, 4.4], [-2.0, 7.0, 3.6]] },
 ];
+// 静脈管索：BodyParts3D の門脈臍部の起始から、尾状葉（S1）と外側区域（S2）の境目（区域のラベルの境）を頭側・背側へ、
+// 左肝静脈が IVC に入る手前まで（点は区域の境の上にあることを確かめた）。手で置いた血管のときも同じ線を使う。
+const ATLAS_LIG_VENOSUM = { name: 'Lig. venosum', key: 'ligVenosum', fid: 'ligVenosum', radius: 0.2, solid: true,
+  points: [[-1.35, 1.75, 8.15], [-0.7, 1.55, 8.75], [-0.35, 1.2, 9.2], [-0.6, 0.8, 9.3], [-0.95, 0.65, 9.15]] };
+ATLAS_VESSEL_PATHS.push(ATLAS_LIG_VENOSUM);
 // 実CTの膵には主膵管・膵内の総胆管のラベルがない。実CTの膵（ラベル12）の形から、膵尾部→体部→頸部（上腸間膜静脈の腹側）→
 // 頭部を通って乳頭部へ向かう主膵管の中心線を置いた（各点は膵の断面の中央付近）。総胆管は肝門から下行し、
 // 十二指腸と門脈を避けて膵頭部の背外側を通り、乳頭部で主膵管と合流する。主膵管は膵の中だけに、総胆管は脂肪・膵の中だけに描く
 // （十二指腸・門脈のラベルの所では描かない）。
 const ATLAS_PAPILLA = [-2.05, 9.25, 10.6];
 const ATLAS_DUCT_PATHS = [
+  // 総肝管：BodyParts3D の左右の肝管の合流（肝門）から、門脈の腹側へ出て総胆管の上端まで（短い区間。胆嚢管の合流は置いていない）
+  { name: 'CHD', key: 'cbd', fid: 'chd', radius: 0.28, points: [[-3.68, 3.48, 10.14], [-3.55, 3.75, 9.9], [-3.4, 4.0, 9.7]] },
   { name: 'CBD', key: 'cbd', fid: 'cbd', radius: 0.3, taper: 0.8,
     points: [[-3.4, 4.0, 9.7], [-3.5, 4.8, 10.6], [-2.6, 5.6, 10.7], [-2.0, 6.3, 10.5], [-2.1, 7.0, 10.25], [-2.25, 7.8, 10.35], [-2.2, 8.5, 10.5], ATLAS_PAPILLA] },
   // 主膵管は乳頭部側が太く（径 2 mm：正常は 2 mm 以下）、尾部へ向かって細くなる
