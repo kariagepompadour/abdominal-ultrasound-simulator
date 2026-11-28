@@ -753,10 +753,24 @@ const FINDING_DEFS = {
   rk: { ja: '右腎', en: 'Right kidney', tag: { ja: '右腎', en: 'R kidney' } },
   cec: { ja: '腎中心部エコー（CEC）', en: 'Central echo complex (renal sinus)', tag: 'CEC' },
   lungGas: { ja: '肺内ガス像（多重反射）', en: 'Lung air (reverberation)', tag: { ja: '肺', en: 'Lung' } },
-  fundusGas: { ja: '胃底部ガス像', en: 'Gastric fundus gas', tag: { ja: '胃底部', en: 'Fundus' } },
+  fundusGas: { ja: '胃底部ガス像', en: 'Gastric fundus gas', tag: { ja: '胃底部', en: 'Fundus' }, any: ['fundusGas', 'stomachGas'] },
   ribShadow: { ja: '肋骨による音響陰影', en: 'Acoustic shadow of the ribs', tag: { ja: '肋骨', en: 'Rib' } },
   colon: { ja: '横行結腸（ガス）', en: 'Transverse colon (gas)', tag: { ja: '横行結腸', en: 'Colon' } },
   duod: { ja: '十二指腸下行部', en: 'Descending duodenum', tag: { ja: '十二指腸', en: 'Duod.' } },
+  // 教本の所見には無いが、ラベルで特定できている構造（教本の断面でないときの名前の表示に使う）
+  gas: { ja: '腸管ガス', en: 'Bowel gas', tag: { ja: 'ガス', en: 'Gas' } },
+  stomachGas: { ja: '胃内ガス', en: 'Gastric gas', tag: { ja: '胃内ガス', en: 'Gastric gas' } },
+  bowel: { ja: '腸管', en: 'Bowel', tag: { ja: '腸管', en: 'Bowel' } },
+  pancreas: { ja: '膵', en: 'Pancreas', tag: { ja: '膵', en: 'Panc' } },
+  adrenalR: { ja: '右副腎', en: 'Right adrenal', tag: { ja: '右副腎', en: 'R.adrenal' } },
+  adrenalL: { ja: '左副腎', en: 'Left adrenal', tag: { ja: '左副腎', en: 'L.adrenal' } },
+  ureter: { ja: '尿管', en: 'Ureter', tag: { ja: '尿管', en: 'Ureter' } },
+  lga: { ja: '左胃動脈（LGA）', en: 'Left gastric artery (LGA)', tag: 'LGA' },
+  ima: { ja: '下腸間膜動脈（IMA）', en: 'Inferior mesenteric artery (IMA)', tag: 'IMA' },
+  lha: { ja: '左肝動脈（LHA）', en: 'Left hepatic artery (LHA)', tag: 'LHA' },
+  rha: { ja: '右肝動脈（RHA）', en: 'Right hepatic artery (RHA)', tag: 'RHA' },
+  iliacArtery: { ja: '腸骨動脈', en: 'Iliac artery', tag: { ja: '腸骨動脈', en: 'Iliac A.' } },
+  iliacVein: { ja: '腸骨静脈', en: 'Iliac vein', tag: { ja: '腸骨静脈', en: 'Iliac V.' } },
   diaphragm: { ja: '横隔膜（高エコーの線）', en: 'Diaphragm (bright line)', tag: { ja: '横隔膜', en: 'Diaphragm' } },
   costalCartilage: { ja: '肋軟骨（低エコー）', en: 'Costal cartilage (hypoechoic)', tag: { ja: '肋軟骨', en: 'Cartilage' } },
   duodBulb: { ja: '十二指腸球部', en: 'Duodenal bulb', tag: { ja: '十二指腸球部', en: 'Bulb' } },
@@ -4017,7 +4031,8 @@ const ATLAS_LOOK = {
   55: [200, 0, 0, 'diaphragm', 'diaphragm'],
   // atlas/ts_gi_bone.py（TotalSegmentator）：胃前庭部（十二指腸球部から 4 cm 以内）・胃のガス・結腸・肋骨を分けた
   56: [150, 0, 0, 'stomachWall', 'antrum'], 57: [32, 0, 0.12, 'bowelWall', 'antrum'], 63: [215, 0.82, 0, 'gas', 'antrum'],
-  58: [215, 0.82, 0, 'gas', 'fundusGas'], 64: [215, 0.82, 0, 'gas', 'stomach'],
+  // 胃のガス：胃底部か胃体部かは位置で厳密に分けられないので、名前は「胃内ガス」。脾の肋間走査の「胃底部ガス像」にはこれを数える
+  58: [215, 0.82, 0, 'gas', 'stomachGas'], 64: [215, 0.82, 0, 'gas', 'stomachGas'],
   60: [215, 0.82, 0, 'gas', 'colon'], 61: [140, 0, 0, 'bowelWall', 'colon'],
   59: [215, 1.0, 0, 'spine', 'ribShadow'],
   51: [15, 0, 0.15, 'pv', 'smv'], 52: [15, 0, 0.15, 'ivc', 'lrv'], 53: [12, 0, 0.2, 'ao', 'lra'], 54: [64, 0, 0, null, 'psoas'],
@@ -4346,7 +4361,8 @@ function drawCurrentSection() {
       const s = sampleEchoPoint(origin, frame, lCm, aCm, respY, schema);
       key = s.organKey;
       color = s.segmentKey ? LIVER_SEGMENT_COLORS[s.segmentKey] : (SECTION_COLORS[key] || [51, 61, 73]);
-      const labelKey = s.segmentKey || key;
+      // 名前は特定できた構造（所見名 fid）だけに付ける。色は描き方の分類（organKey）のまま
+      const labelKey = s.fid && findingTag(s.fid) ? s.fid : null;
       if (labelKey) {
         const acc = centroids.get(labelKey) || {x:0,y:0,n:0};
         acc.x += x; acc.y += y; acc.n++;
@@ -4362,7 +4378,7 @@ function drawCurrentSection() {
   g.font = 'bold 10px sans-serif';
   g.textAlign = 'center';
   Array.from(centroids).filter(([, a]) => a.n >= 12).sort((a,b) => b[1].n - a[1].n).slice(0, 7).forEach(([key, a]) => {
-    const label = getOrganLabel(key), px = a.x / a.n * 2, py = a.y / a.n * 2;
+    const label = findingTag(key), px = a.x / a.n * 2, py = a.y / a.n * 2;
     const width = g.measureText(label).width + 8;
     g.fillStyle = 'rgba(9,12,16,0.82)'; g.fillRect(px - width/2, py - 10, width, 14);
     g.fillStyle = '#f0f6fc'; g.fillText(label, px, py + 1);
@@ -4913,20 +4929,21 @@ function renderEcho(time) {
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText(state.yaw > 45 ? t('markHead') : state.yaw < -45 ? t('markFoot') : t('markRight'), markX - 24, markY - 10);
 
-    const landmarkKeys = ZONE_GUIDES[state.selectedZone].landmarkKeys;
     const textbookStep = currentTextbookStep();
     const now = performance.now();
     findingCentroids.forEach((acc, fid) => { if (acc.count >= findingMinSamples(fid)) findingSeenAt.set(fid, now); });
-    if (state.showAnatomy && textbookStep) {
-      // 教本の断面：その段階の所見を教本の略称で示す（区域名は枠なし、血管・構造は枠付き）。
-      // 教本の所見の並び順（血管・構造を先、区域名を後）で、重なるラベルは後のものを省く。
+    if (state.showAnatomy) {
+      // 名前は「その点が何と特定されているか」（ラベル・中心線の所見名 fid）から出す。特定できていないもの（一般の軟部・脂肪、
+      // 細い動脈など）には名前を書かない（描き方の分類 organKey は名前に使わない：腹腔動脈を「大動脈」と書いたりしないため）。
+      // 教本の断面：その段階の所見を教本の略称で示す。教本の断面でないとき：特定できた構造をすべて、多く映っている順に示す。
+      // 区域名は枠なし、血管・構造は枠付き。重なるラベルは後のものを省く。
       const order = new Map();
-      textbookStep.findings.forEach((id, i) => findingFids(id).forEach(fid => { if (!order.has(fid)) order.set(fid, i); }));
-      const wanted = new Set(order.keys());
+      if (textbookStep) textbookStep.findings.forEach((id, i) => findingFids(id).forEach(fid => { if (!order.has(fid)) order.set(fid, i); }));
       ctx.font = 'bold 12px sans-serif';
       const placed = [];
-      Array.from(findingCentroids).filter(([fid, acc]) => wanted.has(fid) && acc.count >= findingMinSamples(fid) && findingTag(fid))
-        .sort((a, b) => ((FINDING_DEFS[a[0]].segment ? 100 : 0) + order.get(a[0])) - ((FINDING_DEFS[b[0]].segment ? 100 : 0) + order.get(b[0])))
+      const rank = ([fid, acc]) => (FINDING_DEFS[fid].segment ? 1e6 : 0) + (textbookStep ? order.get(fid) : -acc.count);
+      Array.from(findingCentroids).filter(([fid, acc]) => (textbookStep ? order.has(fid) : true) && acc.count >= findingMinSamples(fid) && findingTag(fid))
+        .sort((a, b) => rank(a) - rank(b))
         .forEach(([fid, acc]) => {
           const label = findingTag(fid), segment = FINDING_DEFS[fid].segment;
           const tx = acc.sumX / acc.count, ty = acc.sumY / acc.count;
@@ -4937,34 +4954,14 @@ function renderEcho(time) {
           ctx.fillStyle = segment ? '#d2a8ff' : '#79c0ff';
           ctx.textAlign = 'center'; ctx.fillText(label, tx, ty); ctx.textAlign = 'left';
         });
-    } else if (state.showAnatomy) {
-      ctx.font = 'bold 12px sans-serif';
-      const placedLabels = [];
-      landmarkKeys.forEach(k => {
-        const acc = organCentroids.get(k);
-        if (acc && acc.count >= 4) {
-          let tx = acc.sumX / acc.count, ty = acc.sumY / acc.count;
-          if (k === 'ivc') { ty += 18; tx -= 18; }
-          else if (k === 'ao') { ty += 14; tx += 8; }
-          else if (k === 'liverRt' || k === 'liverLt') { ty -= 12; }
-          else if (k === 'kidneyCort' || k === 'ltKidneyCort') { ty += 20; }
-          else if (k === 'kidneyCec' || k === 'ltKidneyCec') { ty -= 6; }
-          const label = getOrganLabel(k);
-          const box = { x: tx + 3, y: ty - 11, w: ctx.measureText(label).width + 6, h: 15 };
-          if (placedLabels.some(other => box.x < other.x + other.w + 3 && box.x + box.w + 3 > other.x && box.y < other.y + other.h + 3 && box.y + box.h + 3 > other.y)) return;
-          placedLabels.push(box);
-          ctx.fillStyle = 'rgba(13, 17, 23, 0.75)';
-          ctx.fillRect(box.x, box.y, box.w, box.h);
-          ctx.fillStyle = (k === 'ivc' || k === 'ao' || k === 'ra') ? '#79c0ff' : '#38bdf8';
-          ctx.fillText(label, tx + 6, ty);
-        }
-      });
     }
     const scanMode = ZONE_PROBE_BASES[state.selectedZone] ? (state.lang === 'ja' ? '肋間走査' : 'Intercostal') : Math.abs(state.yaw) > 45 ? t('scanLong') : t('scanTrans');
     updateViewStatus();
     document.getElementById('hudLeft').innerHTML = `SCHEMATIC PROBE<br>DEPTH: 15.0 cm<br>GAIN: ${Math.round(state.gain)} (simulated)`;
     document.getElementById('hudRight').innerHTML = `SOURCE: <span style="color:#58a6ff">${state.source}</span><br>POS: (${state.px.toFixed(1)}, ${state.py.toFixed(1)}) cm<br>ROT: ${Math.round(state.yaw)}° [${scanMode}]<br>TILT: P ${Math.round(state.pitch)}° / R ${Math.round(state.roll)}°`;
-    const labels = landmarkKeys.filter(k => (organCentroids.get(k)?.count || 0) >= 4).map(k => getOrganLabel(k));
+    // 下の帯の一覧も、特定できた構造の名前だけ（多く映っている順、区域名は除く）
+    const labels = Array.from(findingCentroids).filter(([fid, acc]) => acc.count >= findingMinSamples(fid) && FINDING_DEFS[fid] && !FINDING_DEFS[fid].segment)
+      .sort((a, b) => b[1].count - a[1].count).slice(0, 8).map(([fid]) => state.lang === 'ja' ? FINDING_DEFS[fid].ja : FINDING_DEFS[fid].en);
     if (textbookStep) {
       const view = TEXTBOOK_VIEWS[state.textbookView], ja = state.lang === 'ja';
       const seen = textbookStep.findings.filter(id => findingFids(id).some(fid => (findingCentroids.get(fid)?.count || 0) >= findingMinSamples(fid)));

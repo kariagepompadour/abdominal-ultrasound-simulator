@@ -1243,6 +1243,25 @@ class AtlasAnatomyTest(BrowserTestBase):
         self.assertIn('S2', result['states'])
         self.assertEqual(self.errors, [])
 
+    def test_labels_name_only_identified_structures(self):
+        # 画像内ラベル・下の帯・「現在の断面」の名前は、特定できた構造（所見名 fid）から出す。描き方の分類（organKey）は使わない
+        # （腹腔動脈を「大動脈」、左腎静脈を「下大静脈」と書かない）。実CTで出る構造には、すべて名前がある。
+        self.open_atlas('?anatomy=atlas&schema=off')
+        unnamed = self.page.evaluate("""() => { const f = new Set(Object.values(ATLAS_LOOK).map(l => l[4]).filter(Boolean));
+          ATLAS_VESSEL_SEGMENTS.forEach(s => s.path.fid && f.add(s.path.fid)); return [...f].filter(x => !FINDING_DEFS[x] || !findingTag(x)); }""")
+        self.assertEqual(unnamed, [])
+        legend = self.page.evaluate("""async () => {
+          selectTextbookView('vas_ce'); const p = { px: state.px, py: state.py, yaw: state.yaw, pitch: state.pitch, roll: state.roll };
+          state.textbookView = null; Object.assign(state, p);
+          await new Promise(r => setTimeout(r, 800));
+          return document.getElementById('organLegend').textContent; }""")
+        names = set(self.page.evaluate("Object.values(FINDING_DEFS).map(d => d.ja)"))
+        items = legend.split(': ', 1)[1].split(' / ')
+        self.assertTrue(items)
+        self.assertEqual([i for i in items if i not in names], [])
+        self.assertNotIn('腹部大動脈(Ao)', legend)   # 描き方の分類の名前（ORGAN_NAMES）は出さない
+        self.assertEqual(self.errors, [])
+
     def test_spleen_views_use_a_probe_on_the_left_side_of_the_body(self):
         self.open_atlas('?anatomy=atlas&schema=off')
         self.page.evaluate("selectTextbookView('spl_ic')")
