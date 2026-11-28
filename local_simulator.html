@@ -1189,12 +1189,40 @@ function updateTextbookPanel() {
   renderTextbookToolbar();
   setTextSafe('textbookToolbarLabel', state.lang === 'ja' ? '標準断面' : 'Standard views');
 }
-// 今の教本の段階の所見と、それぞれが今のエコーに出ているか（直近 1.5 秒）。
+// 実CT（1名分）では、定位置（模式図オフ）の断面に入りにくい所見。人によって臓器の位置が違うので、この例では揃わない。
+// 描き足すと周りの解剖とつながらなくなるので描かず、所見の一覧で「△」と添える（tools の gap.py で数えた結果。テストで実際と照合）。
+const ATLAS_HARD_FINDINGS = {
+  'liver_hv:umb': ['p4'],
+  'liver_pv:base': ['rpv', 'ao', 'spine'],
+  'liver_ic:base': ['rpv', 'p5', 'p7'],
+  'liver_ic:postOuter': ['p6', 'p8', 'gb'],
+  'liver_ic:rhv': ['p6', 'p7'],
+  'liver_ao_long:base': ['cha', 'sv'],
+  'liver_ivc_s4:caudate': ['ligVenosum'],
+  'liver_ivc_s4:teres': ['cbd'],
+  'liver_ivc_rl:base': ['gb'],
+  'spl_ic:base': ['sv', 'fundusGas'],
+  'bil_ep:base': ['lpvUmb', 'mhv'],
+  'bil_sc:base': ['sma', 'sv', 'pancBody'],
+  'bil_sc:cbd': ['sma'],
+  'bil_long:base': ['gb'],
+  'bil_long:hilum': ['chd', 'gb'],
+  'pan_head:base': ['sv', 'S3'],
+  'pan_headlong:base': ['smv', 'gb'],
+  'pan_body:base': ['sv', 'ce', 'sa', 'pha', 'ligTeres', 'lpvUmb', 'S2', 'S3', 'S4'],
+  'pan_bodylong:base': ['pd', 'cha'],
+  'ren_l_long:base': ['spleen', 'lungGas'],
+  'vas_ce:base': ['cbd'],
+  'vas_sv:base': ['sv', 'ligTeres', 'S3', 'S4'],
+};
+function atlasHardFindings(viewId, stepId) { return atlasReady() ? (ATLAS_HARD_FINDINGS[viewId + ':' + stepId] || []) : []; }
+// 今の教本の段階の所見と、それぞれが今のエコーに出ているか（直近 1.5 秒）。hard：この例の実CTでは定位置の断面に入りにくい
 function textbookFindingStates() {
   const step = currentTextbookStep();
   if (!step) return [];
   const now = performance.now();
-  return step.findings.map(id => ({ id, seen: findingFids(id).some(fid => now - (findingSeenAt.get(fid) || -1e9) < 1500) }));
+  const hard = atlasHardFindings(state.textbookView, step.id);
+  return step.findings.map(id => ({ id, seen: findingFids(id).some(fid => now - (findingSeenAt.get(fid) || -1e9) < 1500), hard: hard.includes(id) }));
 }
 
 // 見本図：シェーマ準拠の断面像と同じ構造の配置（SCHEMA_SCENES）を、このアプリ独自の平塗りの色で描く。
@@ -2652,7 +2680,8 @@ function openSchemaWindow(initialKind) {
     #tbCaption{color:#8b949e;font-size:11px;margin:4px 0 0}
     #tbFindingsTitle{color:#79c0ff;font-weight:bold;font-size:13px;margin:0 0 6px}
     #tbFindings{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr;gap:2px}
-    #tbFindings li{color:#8b949e;font-size:13px;line-height:1.5}#tbFindings li.seen{color:#e6edf3}
+    #tbFindings li{color:#8b949e;font-size:13px;line-height:1.5}#tbFindings li.seen{color:#e6edf3}#tbFindings li.hard:not(.seen){color:#6e7681;font-style:italic}#tbFindings li.hard:not(.seen) .mark{color:#d29922}
+    #tbHardNote{color:#8b949e;font-size:12px;line-height:1.5;margin:6px 0 0}
     #tbFindings .mark{display:inline-block;width:1.3em;color:#3fb950;font-weight:bold}
     #tbEmpty{color:#8b949e;font-size:13px;line-height:1.6}
   </style></head><body><h1 id="schemaWindowTitle"></h1><nav>
@@ -2660,7 +2689,7 @@ function openSchemaWindow(initialKind) {
   </nav><section id="textbookDetail"><div id="tbEmpty"></div><div id="tbMain"><div id="tbHead"><h2 id="tbTitle"></h2><span id="tbScore"></span></div>
 <div id="tbSteps"></div><p id="tbNote"></p>
     <div id="tbBody"><div><canvas id="tbCanvas" width="600" height="420"></canvas><div id="tbCaption"></div></div>
-    <div><div id="tbFindingsTitle"></div><ul id="tbFindings"></ul></div></div></div></section><div id="schemaReadout"></div><div id="referenceViewControls"></div><div id="schemaTargets"></div><div id="diagramGrid" class="diagram-grid">
+    <div><div id="tbFindingsTitle"></div><ul id="tbFindings"></ul><p id="tbHardNote"></p></div></div></div></section><div id="schemaReadout"></div><div id="referenceViewControls"></div><div id="schemaTargets"></div><div id="diagramGrid" class="diagram-grid">
     <div><div id="firstTitle" class="diagram-title"></div><div id="liverViewControls"><button data-liver-view="hepatic" class="active"></button><button data-liver-view="portal"></button></div><canvas id="schemaDisplay" width="380" height="290"></canvas><div id="liverViewHint"></div></div>
     <div id="secondDiagram"><div id="secondTitle" class="diagram-title"></div><canvas id="schemaVascularDisplay" width="290" height="220"></canvas></div>
   </div><p id="schemaCaution"></p></body></html>`);
@@ -2810,7 +2839,7 @@ function updateTextbookDetail(doc, changed) {
   }
   const step = currentTextbookStep();
   const items = textbookFindingStates();
-  if (changed([state.textbookView, step.id, state.lang].join('|'))) {
+  if (changed([state.textbookView, step.id, state.lang, atlasReady()].join('|'))) {
     doc.getElementById('tbTitle').textContent = ja ? view.ja : view.en;
     doc.getElementById('tbNote').textContent = ja ? step.noteJa : step.noteEn;
     const steps = doc.getElementById('tbSteps');
@@ -2827,11 +2856,16 @@ function updateTextbookDetail(doc, changed) {
       : 'Reference: a schematic built from simple shapes, following the structural layout of standard section diagrams (same orientation as the echo)';
     doc.getElementById('tbFindingsTitle').textContent = ja ? 'この断面の所見（今のエコーに出ているものに ✓）' : 'Findings of this view (✓ = in the current image)';
     doc.getElementById('tbFindings').replaceChildren(...items.map(f => {
-      const li = doc.createElement('li'); li.dataset.finding = f.id;
+      const li = doc.createElement('li'); li.dataset.finding = f.id; li.classList.toggle('hard', f.hard);
       const mark = doc.createElement('span'); mark.className = 'mark';
       const label = doc.createElement('span'); label.textContent = ja ? FINDING_DEFS[f.id].ja : FINDING_DEFS[f.id].en;
       li.append(mark, label); return li;
     }));
+    const hardNote = doc.getElementById('tbHardNote');
+    hardNote.style.display = items.some(f => f.hard) ? 'block' : 'none';
+    hardNote.textContent = ja
+      ? '△：この例（実CT 1名分）では、定位置の断面に入りにくい所見です。臓器の位置は人によって違うため、実際の検診でも同じ断面に揃わないことがあります。プローブを少しずらしたり傾けたりすると見えることがあります（模式図オンの定位置では見本どおりに出ます）。'
+      : '△: in this example (one real CT), this finding does not fall in the standard plane. Organ positions differ between people, so in real screening, too, not every finding lines up in one plane. Shifting or tilting the probe a little may bring it into view (with the schema on, the standard position shows it as in the reference).';
     const stepKey = schemaKey(state.textbookView, step.id);
     drawTextbookSchema(SCHEMA_SCENES[stepKey] ? stepKey : state.textbookView, doc.getElementById('tbCanvas'));
   }
@@ -2839,7 +2873,7 @@ function updateTextbookDetail(doc, changed) {
   doc.querySelectorAll('#tbFindings li').forEach(li => {
     const on = !!seen.get(li.dataset.finding);
     li.classList.toggle('seen', on);
-    li.querySelector('.mark').textContent = on ? '✓' : '・';
+    li.querySelector('.mark').textContent = on ? '✓' : li.classList.contains('hard') ? '△' : '・';
   });
   doc.getElementById('tbScore').textContent = `✓ ${items.filter(f => f.seen).length} / ${items.length}`;
 }
@@ -3513,7 +3547,10 @@ function initMobileProbeController() {
 }
 
 const NOISE_SIZE = 128, noiseGrid = new Float32Array(NOISE_SIZE * NOISE_SIZE * NOISE_SIZE);
-for (let i = 0; i < noiseGrid.length; i++) noiseGrid[i] = Math.sqrt(-2.0 * Math.log(Math.random() || 1e-5)) * 0.42;
+// 乱数は種を固定する（開くたびにスペックルや弓状動脈の点の数が変わらないように）
+let noiseSeed = 42;
+const seededRandom = () => { noiseSeed = (noiseSeed + 0x6D2B79F5) | 0; let t = Math.imul(noiseSeed ^ (noiseSeed >>> 15), 1 | noiseSeed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+for (let i = 0; i < noiseGrid.length; i++) noiseGrid[i] = Math.sqrt(-2.0 * Math.log(seededRandom() || 1e-5)) * 0.42;
 function sampleNoise(x, y, z) {
   const xi = Math.floor(x) & 127, yi = Math.floor(y) & 127, zi = Math.floor(z) & 127;
   return noiseGrid[(zi * 128 + yi) * 128 + xi];

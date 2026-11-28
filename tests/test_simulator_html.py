@@ -1225,6 +1225,24 @@ class AtlasAnatomyTest(BrowserTestBase):
         self.assertEqual(self.page.evaluate("[ATLAS_LOOK[59][4], ATLAS_LOOK[4][4]]"), ['ribShadow', 'spine'])
         self.assertEqual(self.errors, [])
 
+    def test_hard_findings_table_matches_the_real_ct(self):
+        # 「この例では定位置の断面に入りにくい（△）」の表が、模式図オフの定位置で実際に見えない所見と一致する
+        self.open_atlas('?anatomy=atlas&schema=off')
+        result = self.page.evaluate("""() => {
+          const diff = [];
+          for (const id of TEXTBOOK_ORDER) for (const st of TEXTBOOK_VIEWS[id].steps) {
+            selectTextbookView(id, st.id);
+            const c = textbookFindingCounts(true);
+            const miss = st.findings.filter(f => Math.max(0, ...findingFids(f).map(x => c[x]?.n || 0)) < (f === 'pd' ? 5 : 12));
+            const table = ATLAS_HARD_FINDINGS[id + ':' + st.id] || [];
+            if (miss.join() !== table.join()) diff.push([id, st.id, miss, table]);
+          }
+          selectTextbookView('pan_body');
+          return { diff, states: textbookFindingStates().filter(f => f.hard).map(f => f.id) }; }""")
+        self.assertEqual(result['diff'], [])
+        self.assertIn('S2', result['states'])
+        self.assertEqual(self.errors, [])
+
     def test_spleen_views_use_a_probe_on_the_left_side_of_the_body(self):
         self.open_atlas('?anatomy=atlas&schema=off')
         self.page.evaluate("selectTextbookView('spl_ic')")
