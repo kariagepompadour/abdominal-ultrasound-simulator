@@ -1,6 +1,25 @@
 # Abdominal Ultrasound Simulator
 
-[日本語](README_JA.md) · [Open the web app](https://abdominal-ultrasound-simulator.onrender.com/web)
+<table>
+<tr>
+<td valign="top" width="480">
+
+日本語版: [README_JA.md](README_JA.md)
+
+A browser-based educational simulator for practising abdominal ultrasound probe placement and tilt. It generates ultrasound-like sections from a modified, de-identified CT atlas of one adult, supplemented with a fitted 3D anatomy model. Use the PC controls alone or pair a phone as a probe.
+
+**Live demo:** https://abdominal-ultrasound-simulator.onrender.com/web (the free instance may take time to wake after inactivity).
+
+</td>
+<td valign="top" width="320">
+
+<img src="docs/images/poster_en.jpeg" width="320" alt="Abdominal Ultrasound Simulator - use your phone as a probe">
+
+</td>
+</tr>
+</table>
+
+> **Educational prototype - not for diagnosis or clinical use.** The images do not establish normal ultrasound appearances or provide diagnostic guidance. Correspondence with reference views has not been validated by a specialist.
 
 An educational prototype for practising where to place and how to tilt an abdominal ultrasound probe (experimental). By default the echo is computed from real human anatomy: tissue labels derived from a public, de-identified abdominal CT atlas of one adult (SPL Abdominal Atlas, modified; see [Anatomy data](#anatomy-data)). Intrahepatic structures that the atlas does not label (hepatic veins, portal branches, bile ducts, liver segments) come from BodyParts3D, a reference 3D human model, deformed to fit the CT liver; only the ligamentum teres, the ligamentum venosum, the common hepatic and common bile ducts and the main pancreatic duct were added by hand (the ducts follow the shape of the CT pancreas and are drawn only inside fat or the pancreas). These hand-added structures, and the computed renal medulla and arcuate dots, are named in yellow in the image so they can be told apart from structures labelled on the CT. The CT does not separate renal cortex and medulla, so hypoechoic pyramids and arcuate dots are generated from the depth below the kidney surface. At 22 standard views (liver 6, spleen 2, biliary 4, pancreas 4, kidney 3, vessels 3 new) the image follows a section schema of that view; tilting or moving the probe changes it to the real-CT anatomy. The app contains no CT images or identifiable patient data, does not establish normal ultrasound appearances, and does not provide diagnostic guidance. The anatomy is one person's and differs from typical anatomy in places; correspondence with reference views has not been validated by a specialist.
 
