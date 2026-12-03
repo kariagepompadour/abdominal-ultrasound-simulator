@@ -74,6 +74,11 @@
   .hud-right { position: absolute; top: 14px; right: 16px; font-family: monospace; font-size: 13px; color: #8b949e; text-align: right; pointer-events: none; line-height: 1.55; }
   .freeze-badge { position: absolute; bottom: 196px; right: 20px; background: #da3633; color: #fff; font-weight: bold; padding: 4px 12px; border-radius: 4px; display: none; }
   .press-badge { position: absolute; bottom: 196px; right: 105px; background: #d29922; color: #0d1117; border-radius: 4px; font-weight: bold; padding: 4px 12px; display: none; }
+  .anatomy-error { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 70%; text-align: center; color: #c9d1d9; z-index: 3; }
+  .anatomy-error[hidden] { display: none; }
+  .anatomy-error-title { font-size: 20px; font-weight: bold; margin-bottom: 8px; }
+  .anatomy-error-text { font-size: 13px; color: #8b949e; line-height: 1.6; margin-bottom: 16px; }
+  .anatomy-error button { font-size: 14px; padding: 8px 22px; border-radius: 6px; border: 1px solid #388bfd; background: #1f6feb; color: #fff; cursor: pointer; }
   .organ-legend { position: absolute; bottom: 14px; left: 16px; right: 16px; font-size: 11px; color: #8b949e; background: rgba(13, 17, 23, 0.85); padding: 6px 10px; border-radius: 6px; border: 1px solid #30363d; }
 
   #qrModal { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); z-index: 100; justify-content: center; align-items: center; }
@@ -181,6 +186,7 @@
       <div class="hud-overlay" id="hudLeft"></div>
       <div class="hud-right" id="hudRight"></div>
       <div class="organ-legend" id="organLegend"></div>
+      <div class="anatomy-error" id="anatomyError" role="alert" hidden><div class="anatomy-error-title"></div><div class="anatomy-error-text"></div><button type="button" id="anatomyRetry"></button></div>
       <div id="viewStatus" class="view-status"></div>
       <div id="echoTiltHint" class="echo-tilt-hint"><div class="tilt-how" id="echoTiltHow"></div><div class="tilt-dirs" id="echoTiltDirs"></div></div>
       <div class="press-badge" id="pressBadge">PRESS (ガス排除)</div>
@@ -2216,6 +2222,9 @@ function updateZoneUI() {
 
 function updateViewStatus() {
   const status = document.getElementById('viewStatus');
+  // 解剖データの読み込み中は出さない（まだエコーを描いていない）
+  let loading = false; try { loading = anatomyBoot === 'loading' || anatomyBoot === 'failed'; } catch (error) { /* 起動途中 */ }
+  if (loading) { status.style.display = 'none'; return; }
   const base = state.textbookView
     ? (state.lang === 'ja' ? '模式エコー：標準断面の模式図に準拠' : 'Schematic echo based on the standard-view schema')
     : state.lang === 'ja'
@@ -2370,6 +2379,7 @@ function updateDataCredit() {
 }
 function applyLanguage() {
   updateDataCredit();
+  try { updateAnatomyError(); } catch (error) { /* 起動途中（anatomyBoot の宣言前） */ }
   const L = I18N[state.lang];
   setTextSafe('appTitle', L.appTitle);
   setTextSafe('btnMobileQR', state.mobileConnected
@@ -3900,12 +3910,21 @@ const PANCREAS_SHIFT_Y = 1.5;
 // ============================================================
 const ATLAS = { ready: false, failed: false, data: null, NI: 0, NJ: 0, NK: 0, vx: 0.15, vy: 0.24, vz: 0.15, midI: 0, xiphoidK: 0, skinJ: 0, surface: null };
 let anatomyMode = urlParams.get('anatomy') === 'model' ? 'model' : 'atlas';
+// 起動時の解剖の状態。既定（実CT）では、読み込みが成功か失敗かに決まるまでエコーを描かない（模式モデルの像が一瞬出ないように）。
+//   'loading'：読み込み中（「読み込み中」だけを表示）→ 'atlas'：成功（実CTの初期位置に合わせてから描く）
+//   'failed'：失敗。模式モデルは解剖が不正確（椎体が液体の丸に見える、腎が大動脈と同じ深さに並ぶ等）なので代わりに出さず、
+//             「読み込めませんでした」と再読み込みのボタンだけを出す
+//   'model'：?anatomy=model（内部の確認・テスト用の模式モデル。従来どおりすぐ描く）
+let anatomyBoot = anatomyMode === 'atlas' ? 'loading' : 'model';
+let echoFrames = 0, firstEchoFrame = null;   // 描いたエコーの枚数と、最初の1枚の状態（テスト用）
+const ATLAS_LOAD_TIMEOUT_MS = 60000;          // 通信が止まったままのときは、この時間で失敗とする
 async function loadAtlas() {
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), ATLAS_LOAD_TIMEOUT_MS);
   try {
-    const metaResponse = await fetch('data/spl-abdominal-atlas/abdomen_labels.json', { cache: 'no-cache' });
+    const metaResponse = await fetch('data/spl-abdominal-atlas/abdomen_labels.json', { cache: 'no-cache', signal: abort.signal });
     if (!metaResponse.ok) throw new Error('meta ' + metaResponse.status);
     const meta = await metaResponse.json();
-    const response = await fetch('data/spl-abdominal-atlas/abdomen_labels.u8.gz', { cache: 'no-cache' });
+    const response = await fetch('data/spl-abdominal-atlas/abdomen_labels.u8.gz', { cache: 'no-cache', signal: abort.signal });
     if (!response.ok || !response.body || typeof DecompressionStream !== 'function') throw new Error('data ' + response.status);
     const buffer = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     const [NI, NJ, NK] = meta.dims;
@@ -3920,7 +3939,7 @@ async function loadAtlas() {
     ATLAS.kidneyDepth = computeKidneyDepth();
     // BodyParts3D の肝内血管（変形して実CTの肝に合わせた中心線）。読めなければ手で置いた中心線のまま。
     try {
-      const vesselResponse = await fetch('data/bodyparts3d/liver_vessels.json', { cache: 'no-cache' });
+      const vesselResponse = await fetch('data/bodyparts3d/liver_vessels.json', { cache: 'no-cache', signal: abort.signal });
       if (vesselResponse.ok) {
         const lines = await vesselResponse.json();
         buildAtlasVessels(lines.filter(line => line.fid !== 'cbd').map(line => ({ key: line.key, fid: line.fid, pts: line.p, r: line.r, solid: line.solid }))
@@ -3932,7 +3951,38 @@ async function loadAtlas() {
   } catch (error) {
     ATLAS.failed = true;
     console.warn('Atlas unavailable; using the schematic model.', error);
+  } finally { clearTimeout(timer); }
+}
+// 読み込み中・読み込み失敗の画面：エコーの代わりに黒地に案内だけを出す（模式モデルの像は描かない）
+function drawAnatomyLoading(time) {
+  const ja = state.lang === 'ja', w = echoCanvas.width, h = echoCanvas.height, failed = anatomyBoot === 'failed';
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  if (!failed) {
+    ctx.textAlign = 'center'; ctx.fillStyle = '#c9d1d9'; ctx.font = 'bold 20px sans-serif';
+    ctx.fillText((ja ? '解剖データを読み込み中' : 'Loading anatomy data') + '.'.repeat(1 + Math.floor((time || 0) / 400) % 3), w / 2, h / 2 - 6);
+    ctx.fillStyle = '#8b949e'; ctx.font = '13px sans-serif';
+    ctx.fillText(ja ? '実CT（1名分）から作った解剖を読み込んでいます' : 'Loading the anatomy built from one real CT', w / 2, h / 2 + 22);
+    ctx.textAlign = 'left';
   }
+  const legend = document.getElementById('organLegend');
+  if (legend) legend.textContent = failed ? (ja ? '解剖データを読み込めませんでした' : 'The anatomy data could not be loaded') : (ja ? '解剖データを読み込み中…' : 'Loading anatomy data…');
+  ['hudLeft', 'hudRight'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+}
+// 読み込みに失敗したときの案内と再読み込みのボタン（エコーの中央）
+function updateAnatomyError() {
+  const el = document.getElementById('anatomyError');
+  if (!el) return;
+  el.hidden = anatomyBoot !== 'failed';
+  const ja = state.lang === 'ja';
+  el.querySelector('.anatomy-error-title').textContent = ja ? '解剖データを読み込めませんでした' : 'The anatomy data could not be loaded';
+  // ファイルとして直接開いたとき（file://）は、ブラウザの制限でデータを読めない。再読み込みでは直らないので、開き方を案内する
+  const fileUrl = location.protocol === 'file:';
+  el.querySelector('.anatomy-error-text').textContent = fileUrl
+    ? (ja ? 'ファイルとして直接開くと、解剖データを読み込めません。python3 web_server.py を実行して http://127.0.0.1:8080/web を開いてください。'
+          : 'The anatomy data cannot be loaded when the file is opened directly. Run python3 web_server.py and open http://127.0.0.1:8080/web.')
+    : (ja ? '通信が途切れたか、時間がかかりすぎた可能性があります。もう一度読み込んでください。'
+          : 'The connection may have been interrupted or timed out. Please load the page again.');
+  el.querySelector('button').textContent = ja ? '再読み込み' : 'Reload';
 }
 // 腎の各ボクセルの、腎の外側の表面（腎周囲の脂肪との境）からの深さ（0.05 cm 単位、255 まで）。
 // 実CTには腎の皮質・髄質の区別がないので、この深さから髄質（錐体）と弓状動脈の位置を決める。
@@ -4844,6 +4894,9 @@ function lungReverb(dCm, pleuraCm) {
 // 鏡面像の強さ：肝・脾の中を通った長さ（cm）が 0.5 以下は A ラインだけ、2.5 以上は鏡面像だけ
 function diaphragmMirrorWeight(parenCm) { return Math.min(1, Math.max(0, (parenCm - 0.5) / 2)); }
 function renderEcho(time) {
+  if (anatomyBoot === 'loading' || anatomyBoot === 'failed') { drawAnatomyLoading(time); requestAnimationFrame(renderEcho); return; }
+  if (!firstEchoFrame) firstEchoFrame = { atlas: atlasReady(), px: state.px, py: state.py, zone: state.selectedZone };
+  echoFrames++;
   if (!state.frozen) {
     const data = imgData.data, frame = currentProbeFrame(), origin = probeOrigin(), schema = activeSchema();
     const respY = Math.sin(time * 0.0022) * 0.16, gainFactor = state.gain / 65.0;
@@ -5306,10 +5359,12 @@ function startPcView() {
   if (!isHostedMode) initLocalPCReceiver();
   selectZone('epigastric');
   // 実CTの解剖を読み込む（読めなければ模式モデルのまま）。読めたら部位の開始位置を実CTに合わせ直す。
+  // 読み込みが終わるまで、描画ループは「読み込み中」だけを描く（renderEcho の先頭）。
+  document.getElementById('anatomyRetry').addEventListener('click', () => location.reload());
   if (anatomyMode === 'atlas') loadAtlas().then(() => {
-    if (ATLAS.ready) { refreshAnatomy(); updateDataCredit(); }
-    // 読み込めないとき（file:// で開いた場合など）は模式モデルのまま。視野も模式モデルの標準（教本の写真）に戻す。
-    else if (!urlParams.get('fov')) applyProbeGeometry('textbook');
+    if (ATLAS.ready) { anatomyBoot = 'atlas'; refreshAnatomy(); updateDataCredit(); }
+    // 読み込めないとき（通信の途切れ、file:// で開いた場合など）は、模式モデルを出さずに再読み込みを促す。
+    else { anatomyBoot = 'failed'; updateAnatomyError(); updateViewStatus(); }
   });
   if (document.readyState === 'complete') requestAnimationFrame(renderEcho);
   else window.addEventListener('load', () => requestAnimationFrame(renderEcho), { once: true });

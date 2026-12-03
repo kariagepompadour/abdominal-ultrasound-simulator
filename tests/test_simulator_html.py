@@ -1054,6 +1054,102 @@ class TextbookViewTest(BrowserTestBase):
         self.assertEqual(self.errors, [])
 
 
+class AnatomyLoadingTest(BrowserTestBase):
+    """起動時：実CTの解剖データが読み込めるまで、模式モデルの像を一瞬でも描かない。
+
+    データの取得を意図的に止めておき（Playwright の route で保留）、読み込み中の画面を確かめてから
+    成功（そのまま通す）・失敗（404 を返す。模式モデルは出さず、再読み込みのボタン）に進める。
+    """
+
+    DATA = '**/data/spl-abdominal-atlas/abdomen_labels.u8.gz'
+    # 読み込み中の画面の明るさ：「読み込み中」の文字の帯（中央）を除いて、明るい画素がほぼない
+    DARK = """() => { const c = document.getElementById('echoCanvas'), g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height).data;
+      let bright = 0, n = 0;
+      for (let y = 0; y < c.height; y += 2) { if (Math.abs(y - c.height / 2) < 50) continue;
+        for (let x = 0; x < c.width; x += 2) { const i = (y * c.width + x) * 4; n++; if (d[i] + d[i + 1] + d[i + 2] > 120) bright++; } }
+      return bright / n; }"""
+
+    def open_held(self, query='?anatomy=atlas'):
+        self.errors, self.held = [], []
+        self.context = self.browser.new_context(viewport={'width': 1400, 'height': 900})
+        self.page = self.context.new_page()
+        self.page.on('pageerror', lambda error: self.errors.append(f'main: {error}'))
+        self.page.route(self.DATA, lambda route: self.held.append(route))   # 応答を返さずに止めておく
+        self.page.goto(self.base + '/web' + query)
+        self.page.wait_for_function('typeof state === "object" && state.selectedZone === "epigastric"')
+
+    def wait_held(self):
+        for _ in range(100):
+            if self.held:
+                return
+            self.page.wait_for_timeout(50)
+        self.fail('the atlas data was never requested')
+
+    def assert_loading_screen(self):
+        # 2 秒止めている間、エコーは1枚も描かれず、画面は「読み込み中」だけ
+        self.page.wait_for_timeout(2000)
+        self.assertEqual(self.page.evaluate('anatomyBoot'), 'loading')
+        self.assertEqual(self.page.evaluate('echoFrames'), 0)
+        self.assertIsNone(self.page.evaluate('firstEchoFrame'))
+        self.assertLess(self.page.evaluate(self.DARK), 0.002)
+        self.assertIn('解剖データを読み込み中', self.page.inner_text('#organLegend'))
+        self.assertFalse(self.page.is_visible('#anatomyError'))
+        self.assertEqual(self.page.evaluate("document.getElementById('viewStatus').style.display"), 'none')
+
+    def test_no_schematic_frame_while_loading_then_real_ct(self):
+        self.open_held()
+        self.wait_held()
+        self.assert_loading_screen()
+        self.held[0].continue_()
+        self.page.wait_for_function('() => anatomyBoot === "atlas" && echoFrames > 2', timeout=30000)
+        first = self.page.evaluate('firstEchoFrame')
+        self.assertTrue(first['atlas'])   # 最初の1枚から実CT
+        start = self.page.evaluate('ATLAS_ZONE_STARTS.epigastric')
+        self.assertAlmostEqual(first['px'], start[0], places=3)   # 実CTの初期位置に合わせてから描いた
+        self.assertAlmostEqual(first['py'], start[1], places=3)
+        self.assertGreater(self.page.evaluate(self.DARK), 0.05)     # エコーの像が出ている
+        self.assertFalse(self.page.is_visible('#anatomyError'))
+        self.assertIn('実CT', self.page.inner_text('#organLegend'))
+        self.assertEqual(self.page.evaluate("document.getElementById('viewStatus').style.display"), 'block')
+        self.assertEqual(self.errors, [])
+
+    def test_failed_load_shows_a_reload_button_instead_of_the_schematic_model(self):
+        # 失敗しても模式モデル（解剖が不正確）は描かず、「読み込めませんでした」と再読み込みのボタンを出す
+        self.open_held()
+        self.wait_held()
+        self.assert_loading_screen()
+        self.held[0].fulfill(status=404, body='missing')
+        self.page.wait_for_function('() => anatomyBoot === "failed"', timeout=30000)
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self.page.evaluate('echoFrames'), 0)
+        self.assertIsNone(self.page.evaluate('firstEchoFrame'))
+        self.assertLess(self.page.evaluate(self.DARK), 0.002)
+        self.assertTrue(self.page.is_visible('#anatomyError'))
+        self.assertIn('解剖データを読み込めませんでした', self.page.inner_text('#anatomyError'))
+        self.assertIn('読み込めませんでした', self.page.inner_text('#organLegend'))
+        self.assertEqual(self.page.evaluate("document.getElementById('viewStatus').style.display"), 'none')
+        self.page.evaluate("state.lang = 'en'; applyLanguage();")
+        self.assertIn('could not be loaded', self.page.inner_text('#anatomyError'))
+        # 再読み込みのボタンで、もう一度データを取りにいく（新しいページの読み込み中に戻る）
+        self.page.click('#anatomyRetry')
+        for _ in range(100):
+            if len(self.held) >= 2:
+                break
+            self.page.wait_for_timeout(50)
+        self.assertGreaterEqual(len(self.held), 2)
+        self.assertEqual(self.page.evaluate('anatomyBoot'), 'loading')
+        self.assertEqual(self.errors, [])
+
+    def test_model_mode_draws_at_once_without_loading(self):
+        self.open_held('?anatomy=model')
+        self.page.wait_for_function('() => echoFrames > 2', timeout=10000)
+        self.assertEqual(self.page.evaluate('anatomyBoot'), 'model')
+        self.assertEqual(self.held, [])   # 実CTのデータは取りにいかない
+        self.assertFalse(self.page.evaluate('firstEchoFrame.atlas'))
+        self.assertFalse(self.page.is_visible('#anatomyError'))
+        self.assertEqual(self.errors, [])
+
+
 class AtlasAnatomyTest(BrowserTestBase):
     """Real-CT anatomy (SPL Abdominal Atlas, modified) with the textbook sections.
 
@@ -1346,8 +1442,8 @@ class AtlasAnatomyTest(BrowserTestBase):
         self.assertFalse(self.page.evaluate('atlasReady()'))
         self.assertFalse(self.page.locator('#dataCredit').is_visible())
 
-    def test_missing_atlas_data_falls_back_to_the_schematic_model(self):
-        # 読み込みに失敗（file:// で開いた、データがない・壊れている）しても、模式モデルと教本の写真の視野で動く。
+    def test_missing_or_broken_atlas_data_shows_the_reload_screen(self):
+        # 読み込みに失敗（データがない・壊れている）したら、模式モデルは描かずに「読み込めませんでした」と再読み込みのボタン。
         for status in (404, 'broken'):
             with self.subTest(status=status):
                 self.errors = []
@@ -1359,17 +1455,13 @@ class AtlasAnatomyTest(BrowserTestBase):
                 else:
                     self.page.route('**/abdomen_labels.u8.gz', lambda route: route.fulfill(status=200, body=b'not gzip'))
                 self.page.goto(self.base + '/web?anatomy=atlas')
-                for _ in range(100):
-                    if self.page.evaluate('() => ATLAS.ready || ATLAS.failed'):
-                        break
-                    self.page.wait_for_timeout(100)
-                self.page.wait_for_timeout(200)
+                self.page.wait_for_function('() => typeof anatomyBoot === "string" && anatomyBoot === "failed"', timeout=10000)
+                self.page.wait_for_timeout(500)
                 self.assertTrue(self.page.evaluate('ATLAS.failed'))
                 self.assertFalse(self.page.evaluate('atlasReady()'))
-                self.assertEqual(self.page.evaluate('probeGeometryMode'), 'textbook')
-                self.assertEqual(self.page.evaluate('ZONE_STARTS.epigastric'), [-0.6, 1.7])
-                counts = self.page.evaluate("() => { selectTextbookView('liver_hv'); return textbookFindingCounts(); }")
-                self.assertTrue(self.visible(counts, 'ivc'))
+                self.assertEqual(self.page.evaluate('echoFrames'), 0)
+                self.assertTrue(self.page.is_visible('#anatomyError'))
+                self.assertTrue(self.page.is_visible('#anatomyRetry'))
                 self.assertEqual(self.errors, [])
                 self.context.close()
         self.context = self.browser.new_context()
