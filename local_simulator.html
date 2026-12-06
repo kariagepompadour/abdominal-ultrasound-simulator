@@ -28,6 +28,9 @@
   button.anatomy-btn.active { background: #8957e5; color: #fff; }
   button.dev-btn { background: #238636; color: #fff; font-weight: bold; }
   button.dev-btn.connected { background: #1f6feb; }
+  a.hdr-link { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 5px 10px; border-radius: 6px; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
+  a.hdr-link:hover { background: #30363d; border-color: #8b949e; }
+  @media (max-width: 700px) { .hdr-txt { display: none; } }
   button.lang-btn { background: #30363d; color: #f0f6fc; border: 1px solid #8b949e; font-weight: bold; }
   main { display: flex; flex: 1; padding: 12px; gap: 12px; overflow: hidden; }
   .left-panel { width: 330px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; display: flex; flex-direction: column; padding: 10px; gap: 8px; overflow-y: auto; }
@@ -143,6 +146,8 @@
         <button id="btnFov" onclick="toggleProbeGeometry()">視野：台形</button>
         <button id="btnSchemata" onclick="openSchemaWindow()">📚 解剖シェーマを別画面で見る</button>
         <button id="btnLang" class="lang-btn" onclick="toggleLang()">🌐 日本語 / EN</button>
+        <a id="readme-link" class="hdr-link" href="https://github.com/kariagepompadour/abdominal-ultrasound-simulator/blob/main/README_JA.md" target="_blank" rel="noopener" title="使い方・解説（GitHub）">📖<span class="hdr-txt"> README</span></a>
+        <a id="feedback-link" class="hdr-link" href="https://docs.google.com/forms/d/e/1FAIpQLSeFubPbCMs8x3hFxMKXE5KsN56Ke3uGzG4L-SAMbI5nE-nPog/viewform" target="_blank" rel="noopener" onclick="return openFeedbackForm(event)" title="不具合・ご意見を送る（Googleフォーム）">📮<span class="hdr-txt"> 不具合報告</span></a>
       </div>
     </div>
     <div class="zone-toolbar" role="group" aria-labelledby="zoneToolbarLabel">
@@ -2334,6 +2339,39 @@ function setPcPress(isDown) {
   updatePressureState();
 }
 
+// ===== 不具合・ご意見フォーム：その時の状態を1つ目の欄に自動で書き込んで開く（個人情報は送らない） =====
+const FEEDBACK_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSeFubPbCMs8x3hFxMKXE5KsN56Ke3uGzG4L-SAMbI5nE-nPog/viewform';
+const FEEDBACK_ENTRY_STATE = 'entry.1799182697';   // 「アプリと状況（自動入力）」欄
+function openFeedbackForm(ev) {
+  let text;
+  try {
+    const onOff = v => v ? 'ON' : 'OFF';
+    const ua = navigator.userAgent;
+    const device = /iPhone|iPad|Android|Mobile/i.test(ua) ? 'スマホ/タブレット' : 'PC';
+    const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /Firefox\//.test(ua) ? 'Firefox' : 'その他';
+    const zone = ZONE_GUIDES[state.selectedZone];
+    const tbView = state.textbookView && TEXTBOOK_VIEWS[state.textbookView];
+    const tbStep = tbView ? currentTextbookStep() : null;
+    const banner = (document.getElementById('modeBanner')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    const r1 = v => (Math.round(Number(v) * 10) / 10);
+    text = [
+      '腹部エコーシミュレーター（' + (isHostedMode ? '公開Web版' : 'ローカル版') + '）',
+      `言語: ${state.lang} / 解剖: ${anatomyMode === 'atlas' ? '実CT' : '模式'} / 視野: ${probeGeometryMode === 'textbook' ? '台形' : 'コンベックス'}`,
+      `走査部位: ${zone ? zone.ja : state.selectedZone} / 標準断面: ${tbView ? tbView.ja + (tbStep ? '（' + tbStep.ja + '）' : '') : 'なし'}`,
+      `プローブ: 位置 ${r1(state.px)},${r1(state.py)} / 角度 yaw ${r1(state.yaw)} pitch ${r1(state.pitch)} roll ${r1(state.roll)} / 圧迫 ${r1(state.pressure)}`,
+      `FREEZE ${onOff(state.frozen)} / 胆石 ${onOff(state.hasStone)} / 画像内ラベル ${onOff(state.showAnatomy)} / スマホ接続 ${state.mobileConnected ? 'あり' : 'なし'}`,
+      `表示中のガイド: ${banner}`,
+      `端末: ${device} / ${browser} / 画面 ${window.innerWidth}x${window.innerHeight}`
+    ].join('\n');
+  } catch (e) {
+    text = '腹部エコーシミュレーター（状態の取得に失敗）';
+  }
+  const url = FEEDBACK_FORM + '?usp=pp_url&' + FEEDBACK_ENTRY_STATE + '=' + encodeURIComponent(text);
+  window.open(url, '_blank', 'noopener');
+  if (ev) ev.preventDefault();
+  return false;
+}
+
 function toggleLang() {
   state.lang = state.lang === 'ja' ? 'en' : 'ja';
   applyLanguage();
@@ -2398,6 +2436,16 @@ function applyLanguage() {
   setTextSafe('btnStone', state.hasStone ? L.stoneOn : L.stoneOff);
   setTextSafe('btnAnatomy', state.showAnatomy ? L.anatomyOn : L.anatomyOff);
   setTextSafe('btnLang', L.langBtn);
+  const rl = document.getElementById('readme-link');
+  if (rl) {
+    rl.href = 'https://github.com/kariagepompadour/abdominal-ultrasound-simulator/blob/main/' + (state.lang === 'ja' ? 'README_JA.md' : 'README.md');
+    rl.title = state.lang === 'ja' ? '使い方・解説（GitHub）' : 'How to use & background (GitHub)';
+  }
+  const fb = document.getElementById('feedback-link');
+  if (fb) {
+    fb.querySelector('.hdr-txt').textContent = state.lang === 'ja' ? ' 不具合報告' : ' Feedback';
+    fb.title = state.lang === 'ja' ? '不具合・ご意見を送る（Googleフォーム）' : 'Send a bug report or feedback (Google Form)';
+  }
   updateZoneUI();
   updateTextbookPanel();
   if (typeof applyProbeGeometry === 'function' && rMax) {
