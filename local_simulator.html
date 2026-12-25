@@ -641,6 +641,9 @@ function refreshAnatomy() {
   if (state.textbookView) selectTextbookView(state.textbookView, state.textbookStep);
   else selectZone(state.selectedZone);
 }
+// 部位を選んだとき（アプリを開いたとき）の最初の画面。断面と断面の途中ではなく、その部位の代表的な標準断面から始める
+const ATLAS_ZONE_START_VIEWS = { epigastric: 'liver_hv', subcostal_gb: 'liver_pv', right_intercostal: 'liver_ic', right_flank: 'ren_r_long', left_flank: 'ren_l_long' };
+const MODEL_INTERCOSTAL_POSE = { yaw: 50, pitch: 0, roll: 16 };
 function applyAnatomyZones() {
   if (!Object.keys(MODEL_ZONE_STARTS).length) {
     Object.assign(MODEL_ZONE_STARTS, JSON.parse(JSON.stringify(ZONE_STARTS)));
@@ -670,6 +673,12 @@ function applyAnatomyZones() {
       const d = ATLAS_STEP_ADJUST[id + ':' + step.id] || [0, 0, 0];
       step.pose = { yaw: anchor.base.yaw + m.yaw - m0.yaw + d[0], pitch: anchor.base.pitch + m.pitch - m0.pitch + d[1], roll: anchor.base.roll + m.roll - m0.roll + d[2] };
     });
+  });
+  ['epigastric', 'subcostal_gb'].forEach(zone => delete ZONE_DEFAULT_POSES[zone]);
+  ZONE_DEFAULT_POSES.right_intercostal = { ...MODEL_INTERCOSTAL_POSE };
+  if (atlas) Object.entries(ATLAS_ZONE_START_VIEWS).forEach(([zone, id]) => {
+    const view = TEXTBOOK_VIEWS[id];
+    ZONE_STARTS[zone] = view.pos.slice(); ZONE_DEFAULT_POSES[zone] = { ...view.steps[0].pose };
   });
 }
 // 5つの接触部位内の観察候補。見本の臨床的一致や到達可能性は未検証。
@@ -2233,8 +2242,11 @@ function sampleSchemaScene(scene, lCm, aCm) {
     }
     if (p.t === 'bone') {
       const d = Math.hypot(x - p.c[0], y - p.c[1]);
-      if (d < p.r) return (p.r - d) * s < 0.25 ? { val: 210, shadow: 1.0, enhance: 0, organKey: 'spine', fid: p.fid } : { val: 12, shadow: 1.0, enhance: 0, organKey: null, fid: null };
-      continue;
+      if (d >= p.r) continue;
+      // 椎体：探触子に向いた手前の面だけが白い弧に見え、その奥はすべて音響陰影になる（円の輪郭や黒い球には描かない）
+      const beam = Math.hypot(lCm, aCm + PROBE_RADIUS_CM), facing = -((x - p.c[0]) * lCm + (y - p.c[1]) * (aCm + PROBE_RADIUS_CM)) / (Math.max(1e-6, d) * beam);
+      if ((p.r - d) * s < 0.28 && facing > 0.12) return { val: 110 + 130 * Math.min(1, facing * 1.25), shadow: 0, enhance: 0, organKey: 'spine', fid: p.fid };
+      return { val: 68, shadow: 1.0, enhance: 0, organKey: null, fid: null };
     }
     if (p.t === 'boneLine') {
       const h = tubeHit({ pts: p.pts.map(q => [q[0], q[1], 0]) }, x, y);
@@ -2296,8 +2308,10 @@ function sceneCentroids(scene) {   // 標準断面の像での各構造の位置
 function gridCentroids(sample) {
   const C = 72, R = 60, out = {};
   for (let c = 0; c < C; c++) { const th = (c / (C - 1) * 2 - 1) * halfAngle;
+    let front = -1;   // 椎体は見えている手前の面だけで位置を比べる
     for (let r = 0; r < R; r++) { const [l, a] = probeRayPoint((r + 0.5) / R * ECHO_DEPTH_CM, th), s = sample(l, a);
       if (!s || !s.fid) continue;
+      if (s.fid === 'spine') { if (front < 0) front = r; if (r - front > 1) continue; }
       const area = (ECHO_DEPTH_CM / R) * (2 * halfAngle / C) * Math.hypot(l, a + 5), e = out[s.fid] || (out[s.fid] = { n: 0, l: 0, a: 0, m: 0 });
       e.n++; e.l += l * area; e.a += a * area; e.m += area; } }
   for (const k in out) { const e = out[k]; e.l /= e.m; e.a /= e.m; }
@@ -5265,7 +5279,7 @@ function renderEcho(time) {
     let tissue = null, ahead = null;
     for (let rIdx = 0; rIdx < NUM_RAYS; rIdx += rayStep) {
       const th = ((rIdx / (NUM_RAYS - 1)) * 2 - 1) * halfAngle;
-      let rayShadow = 0, rayEnhance = 0, runSamples = 0, pleuraCm = 0, mirrorIdx = -1, mirrorW = 0, parenCm = 0;
+      let rayShadow = 0, rayEnhance = 0, runSamples = 0, pleuraCm = 0, mirrorIdx = -1, mirrorW = 0, parenCm = 0, boneIdx = -1;
       for (let sIdx = 0; sIdx < NUM_SAMPLES; sIdx++) {
         const frac = sIdx / (NUM_SAMPLES - 1), dCm = frac * ECHO_DEPTH_CM, [lCm, aCm] = probeRayPoint(dCm, th);
         const wx = origin[0] + frame.ux * lCm + frame.bx * aCm;
@@ -5311,7 +5325,12 @@ function renderEcho(time) {
           acc.sumX += apexX + rPx * Math.sin(th); acc.sumY += apexY + rPx * Math.cos(th); acc.count++;
           organCentroids.set(s.organKey, acc);
         }
-        if (s.shadow > rayShadow) rayShadow = s.shadow;
+        // 骨の表面（実CTの椎体）：手前の 0.3 cm は明るい面として描き、影はその奥から始める
+        if (s.fid === 'spine' && s.shadow >= 0.8 && rayShadow < 0.5 && boneIdx < 0) boneIdx = sIdx;
+        const onSurface = boneIdx >= 0 && sIdx - boneIdx < 6 && s.fid === 'spine';
+        if (onSurface) s = { ...s, val: 225 };
+        else if (boneIdx >= 0) rayShadow = 1;
+        if (!onSurface && s.shadow > rayShadow) rayShadow = s.shadow;
         // 後方エコーの増強：液体の中を通った距離に応じて強くするが、1つの液体の区間で数えるのは 2.5 cm まで
         // （血管が走査線とほぼ平行に走ると、その奥だけが帯状に明るくなるのを防ぐ）。
         if (s.enhance > 0) { if (runSamples++ < ENHANCE_RUN_SAMPLES) rayEnhance = Math.min(0.45, rayEnhance + s.enhance * 0.014); } else runSamples = 0;

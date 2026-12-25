@@ -1111,7 +1111,7 @@ class AnatomyLoadingTest(BrowserTestBase):
         self.page.wait_for_function('() => anatomyBoot === "atlas" && echoFrames > 2', timeout=30000)
         first = self.page.evaluate('firstEchoFrame')
         self.assertTrue(first['atlas'])   # 最初の1枚から実CT
-        start = self.page.evaluate('ATLAS_ZONE_STARTS.epigastric')
+        start = self.page.evaluate('TEXTBOOK_VIEWS.liver_hv.pos')
         self.assertAlmostEqual(first['px'], start[0], places=3)   # 実CTの初期位置に合わせてから描いた
         self.assertAlmostEqual(first['py'], start[1], places=3)
         self.assertGreater(self.page.evaluate(self.DARK), 0.05)     # エコーの像が出ている
@@ -1233,7 +1233,7 @@ class AtlasAnatomyTest(BrowserTestBase):
         self.open_atlas()
         self.assertTrue(self.page.evaluate('atlasReady()'))
         self.assertEqual(self.page.evaluate('probeGeometryMode'), 'convex')
-        self.assertEqual(self.page.evaluate('ZONE_STARTS.epigastric'), [-0.5, 3.0])
+        self.assertEqual(self.page.evaluate('ZONE_STARTS.epigastric'), self.page.evaluate('TEXTBOOK_VIEWS.liver_hv.pos'))
         self.page.wait_for_timeout(300)
         self.assertTrue(self.page.evaluate('realisticEcho'))
         # 出典とライセンス全文への案内（3D Slicer License：利用者向けの表示）
@@ -1502,6 +1502,26 @@ class AtlasAnatomyTest(BrowserTestBase):
                 if pitch <= 3:
                     self.assertTrue(self.visible(c, 'ao'))
         self.assertLess(self.page.evaluate('activeSchema().w'), 1)
+
+    def test_every_zone_opens_on_a_standard_section(self):
+        # 部位を選んだ直後（アプリを開いた直後）は、断面の途中ではなく標準断面の像が出る
+        self.open_atlas()
+        for zone in self.page.evaluate('ZONE_ORDER'):
+            with self.subTest(zone=zone):
+                self.page.evaluate(f"selectZone('{zone}')")
+                self.assertEqual(self.page.evaluate('[activeSchema().id, activeSchema().w]'), [self.page.evaluate(f"ATLAS_ZONE_START_VIEWS['{zone}']"), 1])
+
+    def test_spine_is_a_bright_front_surface_with_a_shadow_behind(self):
+        # 椎体は手前の面だけが明るく、その奥は影。閉じた円や黒い球に見せない
+        self.open_atlas()
+        for view in ('liver_hv', 'vas_ce', 'vas_sv', 'ren_hilum'):
+            with self.subTest(view=view):
+                front, inside, back, below = self.page.evaluate("""(view) => {
+                  const sc = SCHEMA_SCENES[view], b = sc.prims.find(p => p.t === 'bone'), l = (b.c[0] - sc.cx) * sc.s, mid = 1.5 + (b.c[1] - sc.top) * sc.s, r = b.r * sc.s;
+                  return [mid - r + 0.1, mid, mid + r - 0.1, mid - r + 1].map(a => sampleSchemaScene(sc, l, a)); }""", view)
+                self.assertGreater(front['val'], 180); self.assertEqual(front['shadow'], 0)
+                for s in (inside, back, below):
+                    self.assertEqual(s['shadow'], 1); self.assertLess(s['val'], 100)
 
     def test_moving_between_standard_views_never_jumps(self):
         # 標準断面から標準断面へ動かしても像が急に切り替わらない（1/80 ずつ動かしたときの画面の明るさの平均の変化。以前は 40 を超えていた）
