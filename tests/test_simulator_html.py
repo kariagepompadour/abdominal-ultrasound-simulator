@@ -887,7 +887,7 @@ class TextbookViewTest(BrowserTestBase):
         self.assertEqual(self.errors, [])
 
     def test_standard_image_appears_near_its_position_without_mixing(self):
-        # 定位置の近くでは標準断面の像、離れると実CT（模式モデル）の像。混ぜた像は出さず、境目では行き来しない
+        # 模式モデルのとき：定位置の近くでは標準断面の像、離れると模式モデルの像。混ぜた像は出さず、境目では行き来しない
         self.page.evaluate("selectTextbookView('liver_ic')")
         shown = lambda d: self.page.evaluate(f"(() => {{ state.pitch = TEXTBOOK_VIEWS.liver_ic.steps[0].pose.pitch - {d}; const a = activeSchema(); return a && [a.id, a.w]; }})()")
         self.assertEqual(shown(0), ['liver_ic', 1])
@@ -1460,7 +1460,7 @@ class AtlasAnatomyTest(BrowserTestBase):
         for view, step in (('liver_pv', 'head'), ('liver_pv', 'foot')):
             with self.subTest(view=view, step=step):
                 self.page.evaluate(f"selectTextbookView('{view}', '{step}')")
-                self.assertIsNone(self.page.evaluate('activeSchema()'))
+                self.assertEqual(self.page.evaluate('activeSchema().w'), 0)
 
     def test_tilt_steps_with_a_textbook_schema_follow_that_schema(self):
         # 走査法のページ（p.12・p.14–15・p.17）の写真とシェーマの組から作った段階は、その段階のシェーマどおりの像
@@ -1501,7 +1501,28 @@ class AtlasAnatomyTest(BrowserTestBase):
                 self.assertTrue(self.visible(c, 'ivc'))
                 if pitch <= 3:
                     self.assertTrue(self.visible(c, 'ao'))
-        self.assertIsNone(self.page.evaluate('activeSchema()'))
+        self.assertLess(self.page.evaluate('activeSchema().w'), 1)
+
+    def test_moving_between_standard_views_never_jumps(self):
+        # 標準断面から標準断面へ動かしても像が急に切り替わらない（1/80 ずつ動かしたときの画面の明るさの平均の変化。以前は 40 を超えていた）
+        self.open_atlas()
+        pairs = [('liver_hv', 'vas_ce'), ('liver_ivc_s4', 'pan_bodylong'), ('liver_ao_long', 'liver_ivc_s4'), ('bil_ep', 'liver_pv'), ('ren_l_long', 'spl_long'), ('bil_ic', 'liver_ic')]
+        for a, b in pairs:
+            with self.subTest(a=a, b=b):
+                worst = self.page.evaluate("""([a, b]) => {
+                  const A = TEXTBOOK_VIEWS[a], B = TEXTBOOK_VIEWS[b], p = A.steps[0].pose, q = B.steps[0].pose, mix = (u, v, t) => u + (v - u) * t;
+                  selectZone(A.zone); let prev = null, worst = 0;
+                  for (let i = 0; i <= 80; i++) {
+                    const t = i / 80;
+                    Object.assign(state, { px: mix(A.pos[0], B.pos[0], t), py: mix(A.pos[1], B.pos[1], t), yaw: mix(p.yaw, q.yaw, t), pitch: mix(p.pitch, q.pitch, t), roll: mix(p.roll, q.roll, t) });
+                    const o = probeOrigin(), f = currentProbeFrame(), m = activeSchema(), v = [];
+                    for (let c = 0; c < 40; c++) for (let r = 0; r < 40; r++) { const [l, d] = probeRayPoint((r + 0.5) / 40 * ECHO_DEPTH_CM, (c / 39 * 2 - 1) * halfAngle); v.push(sampleEchoPoint(o, f, l, d, 0, m).val); }
+                    if (prev) worst = Math.max(worst, v.reduce((s, x, k) => s + Math.abs(x - prev[k]), 0) / v.length);
+                    prev = v;
+                  }
+                  return worst; }""", [a, b])
+                self.assertLess(worst, 25)
+        self.assertEqual(self.errors, [])
 
     def test_heart_and_contrast_filled_arteries_are_not_drawn_as_bone(self):
         # 動脈相CTの造影血液（心腔・動脈）は高吸収でも骨ではない（以前は骨と判定して音響陰影が出ていた）。

@@ -865,6 +865,7 @@ const FINDING_DEFS = {
 // このCTの肝に合わせて変形したもので推定ではないので含めない。
 const ESTIMATED_FIDS = new Set(['pd', 'cbd', 'chd', 'ligTeres', 'ligVenosum', 'medulla', 'arcuate']);
 const ESTIMATED_COLOR = '#e3b341';
+const OTHER_NAME_COLOR = '#8b949e';
 function isEstimatedFid(fid) { return atlasReady() && ESTIMATED_FIDS.has(fid); }
 function findingFids(id) { return FINDING_DEFS[id] && FINDING_DEFS[id].any ? FINDING_DEFS[id].any : [id]; }
 function findingTag(fid) {
@@ -1414,7 +1415,7 @@ function drawTextbookSchema(id, canvas) {
 // 教本の断層模式図（肝 p.10–11）に準拠した断面像。
 // 6枚のシェーマそれぞれについて、構造の位置と大きさを教本の図の座標（px）で持ち、
 // 定位置（教本のボディマークと角度）では、この配置どおりのエコー像を作る。
-// 定位置から傾けたり動かしたりすると、3Dモデルの像へ少しずつ移る（schemaWeight）。
+// 定位置から傾けたり動かしたりすると、実CTの構造の位置を手がかりに、となりの断面の配置へ連続的に変形する（activeMorph）。
 // 図そのものは収録せず、構造の位置関係だけを使う。座標は教本の図を約1/80 cm 単位で読んだ模式値。
 //   s：1 px あたりの cm、cx：画面中央（横 0 cm）に来る x、top：深さ 1.5 cm に来る y（肝表面の高さ）。
 // ============================================================
@@ -2106,14 +2107,17 @@ Object.values(SCHEMA_SCENES).forEach(scene => {
   });
   scene.prims.unshift(...extra);
   // 当たり判定を速くするため、各図形の外接矩形を持つ。
-  scene.prims.forEach(p => {
+  setSchemaBoxes(scene.prims, scene.s);
+});
+function setSchemaBoxes(prims, s) {
+  prims.forEach(p => {
     const pts = p.t === 'ell' ? [[p.c[0] - Math.max(...p.r), p.c[1] - Math.max(...p.r)], [p.c[0] + Math.max(...p.r), p.c[1] + Math.max(...p.r)]]
       : p.t === 'bone' ? [[p.c[0] - p.r, p.c[1] - p.r], [p.c[0] + p.r, p.c[1] + p.r]]
       : p.pts;
-    const pad = p.t === 'tube' ? Math.max(...p.pts.map(q => q[2])) + 0.12 / scene.s : p.t === 'boneLine' ? 0.15 / scene.s : 2;
+    const pad = p.t === 'tube' ? Math.max(...p.pts.map(q => q[2])) + 0.12 / s : p.t === 'boneLine' ? 0.15 / s : 2;
     p.box = [Math.min(...pts.map(q => q[0])) - pad, Math.min(...pts.map(q => q[1])) - pad, Math.max(...pts.map(q => q[0])) + pad, Math.max(...pts.map(q => q[1])) + pad];
   });
-});
+}
 function tubeHit(p, x, y) {
   let best = Infinity, bestR = 0;
   for (let i = 1; i < p.pts.length; i++) {
@@ -2171,6 +2175,7 @@ function ellDepthCm(p, x, y, s) {
   for (let k = 1; k <= 38; k++) if (!inside(y - k * step)) return k * 0.08;
   return 99;
 }
+let schemaHit = null;   // 直前の sampleSchemaScene で当たった図形
 function sampleSchemaScene(scene, lCm, aCm) {
   if (aCm < 1.3) return null;  // 皮膚・皮下は3Dモデルと同じ
   const x = scene.cx + lCm / scene.s, y = scene.top + (aCm - 1.5) / scene.s, s = scene.s;
@@ -2178,6 +2183,7 @@ function sampleSchemaScene(scene, lCm, aCm) {
     const b = p.box;
     if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
     const organKey = SCHEMA_ORGAN_KEYS[p.kind] || null;
+    schemaHit = p;
     if (p.t === 'tube') {
       const h = tubeHit(p, x, y);
       if (p.kind === 'lig') { if (h.d < 0) return { val: 228, shadow: 0.2, enhance: 0, organKey, fid: p.fid }; continue; }
@@ -2231,7 +2237,7 @@ function sampleSchemaScene(scene, lCm, aCm) {
   return { val: 68, shadow: 0, enhance: 0, organKey: null };
 }
 // 標準断面の定位置からのずれ（0＝ぴったり、1＝位置 1.2 cm・回転 10°・傾き 8°）。
-// SCHEMA_ENTER 以内に当てると標準断面の像が出て、SCHEMA_LEAVE を超えると実CTの像になる。2つの像は混ぜない（二重写しにしない）。
+// 模式モデルのとき（実CTのときは下の activeMorph でつなぐ）：SCHEMA_ENTER 以内に当てると標準断面の像が出て、SCHEMA_LEAVE を超えると実CTの像になる。2つの像は混ぜない（二重写しにしない）。
 // 出るときと離れるときの境をずらし、境目の手ぶれで像が行き来しないようにする。
 const SCHEMA_ENTER = 0.6, SCHEMA_LEAVE = 0.85;   // 傾きで約 5° と 7°、回転で 6° と 8.5°、位置で 0.7 cm と 1.0 cm
 let activeSchemaId = null;
@@ -2246,8 +2252,201 @@ function schemaDistance(view, step) {
     yawOff / 10, Math.abs(state.pitch - base.pitch) / 8, Math.abs(state.roll - base.roll) / 8);
 }
 const schemaDisabled = urlParams.get('schema') === 'off'; // 確認用：シェーマ準拠の像を出さず実CTだけを見る
+// ===== 標準断面と標準断面の間をつなぐ（モーフィング） =====
+// 標準断面に近いほど（割合 w が 0→1）、実CTの像をその断面の配置へ連続的に変形させる。
+//  ・実CTにも写っている構造：実CTでの位置から標準断面の位置へ動かす（まわりの組織も一緒に寄せる）
+//  ・実CTに写っていない構造：つながる血管の側から伸ばし、太くしていく
+// 標準断面どうしの中間では w = 0（実CTの像そのもの）なので、どの断面へ向かっても途切れない。
+const MORPH_FULL = 0.45, MORPH_RANGE = 2.2;   // ずれ D がこれ以下で標準断面の像／これ以上で実CTの像
+function poseDistance(p, a, q, b) { return Math.max(Math.hypot(p[0] - q[0], p[1] - q[1]) / 1.2, Math.abs(a.yaw - b.yaw) / 10, Math.abs(a.pitch - b.pitch) / 8, Math.abs(a.roll - b.roll) / 8); }
+function schemaSteps(zone) {
+  const list = [];
+  for (const id of TEXTBOOK_ORDER) { const view = TEXTBOOK_VIEWS[id];
+    if (view.zone === zone) for (const step of view.steps) { const key = schemaKey(id, step.id); if (SCHEMA_SCENES[key]) list.push({ id, view, step, key }); } }
+  return list;
+}
+const smooth01 = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+function sceneCentroids(scene) {   // 標準断面の像での各構造の位置と大きさ（画面に入る範囲、cm）
+  if (!scene.centroids) scene.centroids = gridCentroids((l, a) => sampleSchemaScene(scene, l, a));
+  return scene.centroids;
+}
+function gridCentroids(sample) {
+  const C = 72, R = 60, out = {};
+  for (let c = 0; c < C; c++) { const th = (c / (C - 1) * 2 - 1) * halfAngle;
+    for (let r = 0; r < R; r++) { const [l, a] = probeRayPoint((r + 0.5) / R * ECHO_DEPTH_CM, th), s = sample(l, a);
+      if (!s || !s.fid) continue;
+      const area = (ECHO_DEPTH_CM / R) * (2 * halfAngle / C) * Math.hypot(l, a + 5), e = out[s.fid] || (out[s.fid] = { n: 0, l: 0, a: 0, m: 0 });
+      e.n++; e.l += l * area; e.a += a * area; e.m += area; } }
+  for (const k in out) { const e = out[k]; e.l /= e.m; e.a /= e.m; }
+  return out;
+}
+let morphCache = { key: '', value: null };
+// 同じ断面のごく近い段階（ずれ 0.8 未満）は、間に実CTの像をはさまず、近い方の段階の像へ直接移る（境目の手ぶれで行き来しないよう少し粘らせる）。
+const lastStepOf = {};
+function morphCandidates(zone) {
+  const all = schemaSteps(zone), kept = [];
+  for (const id of new Set(all.map(i => i.id))) {
+    const score = i => schemaDistance(i.view, i.step) - (lastStepOf[id] === i.key ? 0.15 : 0), own = [];
+    all.filter(i => i.id === id).map(i => [score(i), i]).sort((p, q) => p[0] - q[0])
+      .forEach(([, i]) => { if (!own.some(k => poseDistance(k.view.pos, k.step.pose, i.view.pos, i.step.pose) < 0.8)) own.push(i); });
+    lastStepOf[id] = own[0].key; kept.push(...own);
+  }
+  return kept;
+}
+// 模式図のない傾けの段階（実CTの像で見せる）。ここでは標準断面の像へ寄せない。
+function ctOnlySteps(zone) {
+  return TEXTBOOK_ORDER.filter(id => TEXTBOOK_VIEWS[id].zone === zone).flatMap(id => TEXTBOOK_VIEWS[id].steps.filter(st => !SCHEMA_SCENES[schemaKey(id, st.id)]).map(step => ({ view: TEXTBOOK_VIEWS[id], step })));
+}
+// 実CTのガス・肋骨の影と肺の強い反射は、標準断面へ導く妨げになるので薄くする（形がわかる程度に残す）
+const QUIET_FIDS = new Set(['colon', 'bowel', 'stomachGas', 'antrum', 'duod', 'duodBulb', 'gas', 'lungGas', 'diaphragm']);
+function quietCt(s, aCm) {
+  if (aCm > MORPH_SKIN && s.val === 0 && !s.fid) return { ...s, val: 68 };   // 体の外は黒く抜かず、標準断面と同じ地の色にする
+  if (s.shadow > 0.3 && s.fid === 'ribShadow') return { ...s, val: 120, shadow: 0.03 };
+  if (!(QUIET_FIDS.has(s.fid) || s.organKey === 'gas' || s.reverb)) return s;
+  const gas = s.shadow > 0.3 || s.fid === 'lungGas' || s.reverb;
+  return { ...s, val: gas ? 84 : 80 + (s.val - 80) * 0.45, shadow: s.shadow * 0.02, reverb: false };
+}
+function activeMorph() {
+  const key = [state.px, state.py, state.yaw, state.pitch, state.roll, state.selectedZone, state.textbookView, state.textbookStep, state.fov].join();
+  if (morphCache.key === key) return morphCache.value;
+  const list = morphCandidates(state.selectedZone); let best = null;
+  const others = list.concat(ctOnlySteps(state.selectedZone)), otherDist = others.map(item => schemaDistance(item.view, item.step)), dist = otherDist.slice(0, list.length);
+  list.forEach((item, i) => {
+    const D = dist[i]; let w = smooth01((MORPH_RANGE - D) / (MORPH_RANGE - MORPH_FULL));
+    // となりの標準断面と等距離の所では必ず w = 0（実CTの像）になるようにする
+    others.forEach((o, j) => { if (j === i) return;
+      const gap = poseDistance(item.view.pos, item.step.pose, o.view.pos, o.step.pose);
+      if (gap > 0.3) w = Math.min(w, smooth01((otherDist[j] - D) / (0.4 * gap))); });
+    const rank = w - 0.001 * D + (item.id === state.textbookView && w >= 1 ? 0.5 + (item.step.id === (state.textbookStep || 'base') ? 0.2 : 0) : 0);
+    if (w > 0 && (!best || rank > best.rank)) best = { id: item.key, view: item.id, step: item.step.id, scene: SCHEMA_SCENES[item.key], w, rank };
+  });
+  if (list.length) {
+    if (!best) best = { id: null, view: null, step: null, scene: null, w: 0 };
+    let near = 0; dist.forEach((d, i) => { if (d < dist[near]) near = i; });
+    best.near = list[near].step;
+    if (best.w < 1) { best.base = localFit(state.selectedZone, list, dist); buildMorph(best); }
+  }
+  morphCache = { key, value: best };
+  return best;
+}
+// 今の実CTの像と標準断面の像で同じ構造を対応させ、割合 w の途中の形を作る。
+// まず全体の縮尺と位置を合わせ（T）、残ったずれ（r）だけを構造ごとに動かす。
+const MORPH_SKIN = 1.3;   // この深さより浅い所（皮膚・皮下）は動かさない
+function fitMorph(pairs) {   // 実CT (l,a) → 標準断面 (l,a)：縮尺 k と横ずれ x（深さは皮下を基準に縮める）
+  let W = 0.4, L = 0, P = 0;
+  for (const q of pairs) { W += q.m; L += q.m * q.b.l; P += q.m * q.a.l; }
+  L /= W; P /= W; let num = 6, den = 6;
+  for (const q of pairs) { const u = q.b.l - L, v = q.b.a - MORPH_SKIN; num += q.m * (u * (q.a.l - P) + v * (q.a.a - MORPH_SKIN)); den += q.m * (u * u + v * v); }
+  const k = Math.max(0.35, Math.min(1.6, num / den));
+  return { k, x: P - k * L };
+}
+function morphPairs(scene, ct) {
+  const S = sceneCentroids(scene), pairs = [];
+  for (const fid of new Set(scene.prims.map(p => p.fid).filter(Boolean))) if (S[fid] && ct[fid]) pairs.push({ fid, a: S[fid], b: ct[fid], m: smooth01((ct[fid].n - 4) / 30) });
+  return pairs;
+}
+// 実CTは臓器どうしの立体的な位置関係の参考とし、大きさは近くの標準断面に合わせる。
+// 各標準断面で合わせた縮尺・横ずれを、断面からの近さの重みで混ぜる（プローブを動かすと、経路全体でゆっくり変わる）。
+const zoneFits = {};
+function zoneFit(zone, list) {
+  if (!zoneFits[zone]) {
+    const keep = [state.px, state.py, state.yaw, state.pitch, state.roll], fits = zoneFits[zone] = {};
+    schemaSteps(zone).forEach(({ view, step, key }) => {
+      [state.px, state.py] = view.pos; Object.assign(state, { yaw: step.pose.yaw, pitch: step.pose.pitch, roll: step.pose.roll });
+      const o = probeOrigin(), f = currentProbeFrame();
+      fits[key] = fitMorph(morphPairs(SCHEMA_SCENES[key], gridCentroids((l, a) => sampleEchoPoint(o, f, l, a, 0, null))));
+    });
+    [state.px, state.py, state.yaw, state.pitch, state.roll] = keep;
+  }
+  return list.map(i => zoneFits[zone][i.key]);
+}
+function localFit(zone, list, dist) {
+  let W = 0, K = 0, X = 0;
+  zoneFit(zone, list).forEach((T, i) => { const g = 1 / (Math.pow(dist[i], 3) + 0.02); W += g; K += g * Math.log(T.k); X += g * T.x; });
+  return { k: Math.exp(K / W), x: X / W };
+}
+function buildMorph(m) {
+  if (!m.scene) { m.k = m.base.k; m.x = m.base.x; m.pulls = []; return; }
+  const scene = m.scene, w = m.w, o = probeOrigin(), frame = currentProbeFrame();
+  const pairs = morphPairs(scene, gridCentroids((l, a) => sampleEchoPoint(o, frame, l, a, 0, null)));
+  const T = fitMorph(pairs), k = m.base.k * Math.pow(T.k / m.base.k, w), x = m.base.x + (T.x - m.base.x) * w;
+  m.k = k; m.x = x;
+  const link = {}; m.pulls = [];
+  for (const q of pairs) {
+    const rl = q.a.l - (T.k * q.b.l + T.x), ra = q.a.a - (MORPH_SKIN + T.k * (q.b.a - MORPH_SKIN)), conf = q.m * smooth01((4.5 - Math.hypot(rl, ra)) / 2.5);
+    link[q.fid] = { conf, ratio: Math.max(0.4, Math.min(2.2, Math.sqrt(q.b.m / q.a.m))) };
+    if (conf > 0) m.pulls.push({ sl: q.a.l, sa: q.a.a, l: k * q.b.l + x + w * rl, a: MORPH_SKIN + k * (q.b.a - MORPH_SKIN) + w * ra, dl: w * rl, da: w * ra, rl, ra, k: conf });
+  }
+  // 標準断面の点が、いまの割合ではどこにあるか（つながった血管どうしが離れないよう、すべての点を同じ式で動かす）
+  const place = (px, py) => {
+    const l = (px - scene.cx) * scene.s, a = 1.5 + (py - scene.top) * scene.s;
+    let sw = 0.05, rl = 0, ra = 0;
+    for (const p of m.pulls) { const g = p.k * Math.exp(-((l - p.sl) ** 2 + (a - p.sa) ** 2) / 2); sw += g; rl += g * p.rl; ra += g * p.ra; }
+    rl /= sw; ra /= sw;
+    const nl = k * (l - rl - T.x) / T.k + x + w * rl, na = MORPH_SKIN + k * (a - ra - MORPH_SKIN) / T.k + w * ra;
+    return [scene.cx + nl / scene.s, scene.top + (na - 1.5) / scene.s];
+  };
+  const zoom = k / T.k;
+  const prims = scene.prims.filter(p => !(p.t === 'poly' && (!p.kind || p.kind === 'liver'))).map(p => {
+    const c = link[p.fid] || { conf: 0, ratio: 1 }, thin = p.t === 'tube' || p.t === 'ell';
+    const q = { ...p, alpha: c.conf * smooth01(w / 0.45) + (1 - c.conf) * smooth01(w / (thin ? 0.25 : 0.8)) };
+    const size = c.conf * Math.pow(c.ratio, 1 - w) + (1 - c.conf) * zoom * (0.15 + 0.85 * smooth01(w));
+    if (p.t === 'ell') { q.c = place(...p.c); q.r = p.r.map(v => Math.max(0.5, v * size)); }
+    else if (p.t === 'bone') { q.c = place(...p.c); q.r = p.r * (c.conf * Math.min(1.4, zoom) + (1 - c.conf) * smooth01(w)); }
+    else if (p.t === 'tube') {
+      const pts = p.pts.map(v => [...place(v[0], v[1]), v[2] * (c.conf * Math.min(zoom, 1.6) + (1 - c.conf) * zoom * (0.3 + 0.7 * w))]);
+      if (pts[0][2] > pts[pts.length - 1][2]) pts.reverse();   // 太い側（つながる血管の側）から伸ばす
+      q.pts = trimTube(pts, c.conf + (1 - c.conf) * smooth01(w / 0.85));
+    } else q.pts = p.pts.map(v => [...place(v[0], v[1]), ...v.slice(2)]);
+    return q;
+  }).filter(q => q.alpha > 0.01);
+  setSchemaBoxes(prims, scene.s);
+  m.front = { ...scene, prims };
+  m.drawn = {}; prims.forEach(q => { if (q.fid) m.drawn[q.fid] = Math.max(m.drawn[q.fid] || 0, q.alpha); });
+  m.back = scene.back || (scene.back = { ...scene, prims: scene.prims.filter(p => p.t === 'poly' && (!p.kind || p.kind === 'liver')) });
+}
+function trimTube(pts, share) {   // 末端（太い側＝最後の点）から share の長さだけ残す
+  let total = 0; for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  let left = Math.max(0.02, share) * total; const out = [pts[pts.length - 1]];
+  for (let i = pts.length - 1; i > 0; i--) {
+    const a = pts[i], b = pts[i - 1], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (d >= left) { const t = left / d; out.unshift(a.map((v, j) => v + (b[j] - v) * t)); return out; }
+    left -= d; out.unshift(b);
+  }
+  return out;
+}
+function sampleMorph(m, lCm, aCm, ctAt) {
+  // 補った形がはっきり出ている点は、実CTを読まずに決まる
+  const front = m.scene ? sampleSchemaScene(m.front, lCm, aCm) : null, frontAlpha = front && front.fid !== undefined ? schemaHit.alpha : 0;
+  if (frontAlpha >= 0.999) return front;
+  // 実CT側：縮尺を合わせ、まわりの構造の動きに寄せた点を読む
+  let sw = 0.6, dl = 0, da = 0;
+  for (const p of m.pulls) { const u = lCm - p.l, v = aCm - p.a, d2 = u * u + v * v; if (d2 > 28) continue; const g = p.k * Math.exp(-d2 / 4); sw += g; dl += g * p.dl; da += g * p.da; }
+  const w = m.w, deep = smooth01((aCm - MORPH_SKIN) / 1.5);
+  const l = lCm - dl / sw * deep, a = aCm - da / sw * deep;
+  const ct = quietCt(aCm < MORPH_SKIN ? ctAt(lCm, aCm) : ctAt(l + ((l - m.x) / m.k - l) * deep, MORPH_SKIN + (a - MORPH_SKIN) / m.k), aCm);
+  // 補った形で描く構造は、実CTの側では周りの色へなじませ、二重に見えないようにする
+  const drawn = ct.fid && m.drawn ? m.drawn[ct.fid] || 0 : 0;
+  if (drawn > 0) { ct.val += (90 - ct.val) * drawn; ct.shadow *= 1 - drawn; ct.enhance *= 1 - drawn; if (drawn > 0.5) ct.organKey = null, ct.fid = undefined; }
+  // 縮めたときに体の奥（実CTの深さ 16 cm より先）は使わず、標準断面と同じ地の色へなじませる
+  const past = smooth01((MORPH_SKIN + (a - MORPH_SKIN) / m.k - 15) / 2);
+  if (past > 0 && aCm >= MORPH_SKIN) ct.val += (68 - ct.val) * past, ct.shadow *= 1 - past, ct.enhance *= 1 - past, ct.reverb = ct.reverb && past < 0.5;
+  if (past > 0.5 && aCm >= MORPH_SKIN) ct.organKey = null, ct.fid = ct.segmentKey = undefined;
+  if (!m.scene) return ct;
+  const back = sampleSchemaScene(m.back, lCm, aCm);
+  if (!back) { const soft = ct.shadow > 0 || ct.val > 175; return soft ? { ...ct, val: ct.val + ((aCm < 0.8 ? 62 : 92) - ct.val) * w, shadow: ct.shadow * (1 - w) } : ct; }
+  const fade = smooth01((w - 0.15) / 0.75), side = fade < 0.5 ? ct : back;
+  let out = { val: ct.val + (back.val - ct.val) * fade, shadow: ct.shadow * (1 - fade), enhance: ct.enhance * (1 - fade), organKey: side.organKey, segmentKey: side.segmentKey, fid: side.fid, reverb: fade < 0.5 && ct.reverb };
+  if (frontAlpha > 0) {
+    const k = frontAlpha;
+    out = { val: out.val + (front.val - out.val) * k, shadow: out.shadow + (front.shadow - out.shadow) * k, enhance: out.enhance + (front.enhance - out.enhance) * k,
+      organKey: k < 0.5 ? out.organKey : front.organKey, segmentKey: k < 0.5 ? out.segmentKey : front.segmentKey, fid: k < 0.5 ? out.fid : front.fid, reverb: k < 0.5 && out.reverb };
+  }
+  return out;
+}
 function activeSchema() {
   if (schemaDisabled) return null;
+  if (atlasReady()) return activeMorph();
   let best = null;
   for (const id of TEXTBOOK_ORDER) {
     const view = TEXTBOOK_VIEWS[id];
@@ -2267,6 +2466,7 @@ function activeSchema() {
 }
 // エコーの1点：標準断面の像を出しているとき（schema あり）はその像、そうでなければ実CT（3Dモデル）の像。
 function sampleEchoPoint(origin, frame, lCm, aCm, respY, schema) {
+  if (schema && schema.w < 1 && aCm >= 0.25) return sampleMorph(schema, lCm, aCm, (l, a) => sampleEchoPoint(origin, frame, l, a, respY, null));
   const sS = schema ? sampleSchemaScene(schema.scene, lCm, aCm) : null;
   if (sS) return sS;
   if (schema && aCm < 1.3) {
@@ -5127,7 +5327,10 @@ function renderEcho(time) {
       if (textbookStep) textbookStep.findings.forEach((id, i) => findingFids(id).forEach(fid => { if (!order.has(fid)) order.set(fid, i); }));
       ctx.font = 'bold 12px sans-serif';
       const placed = []; let estimatedShown = false;
-      const rank = ([fid, acc]) => (FINDING_DEFS[fid].segment ? 1e6 : 0) + (textbookStep ? order.get(fid) : -acc.count);
+      // 標準断面の間では、いちばん近い標準断面の所見（主な構造）を先に青で、ほかの構造は灰色で書く
+      const near = !textbookStep && schema && schema.near ? new Set(schema.near.findings.flatMap(findingFids)) : null;
+      const isMain = fid => !near || near.has(fid);
+      const rank = ([fid, acc]) => (FINDING_DEFS[fid].segment ? 1e6 : 0) + (isMain(fid) ? 0 : 1e5) + (textbookStep ? order.get(fid) : -acc.count);
       Array.from(findingCentroids).filter(([fid, acc]) => (textbookStep ? order.has(fid) : true) && acc.count >= findingMinSamples(fid) && findingTag(fid))
         .sort((a, b) => rank(a) - rank(b))
         .forEach(([fid, acc]) => {
@@ -5138,7 +5341,7 @@ function renderEcho(time) {
           placed.push(box);
           if (!segment) { ctx.fillStyle = 'rgba(13, 17, 23, 0.78)'; ctx.fillRect(box.x, box.y, box.w, box.h); }
           const estimated = isEstimatedFid(fid); if (estimated) estimatedShown = true;
-          ctx.fillStyle = segment ? '#d2a8ff' : estimated ? ESTIMATED_COLOR : '#79c0ff';
+          ctx.fillStyle = segment ? '#d2a8ff' : estimated ? ESTIMATED_COLOR : isMain(fid) ? '#79c0ff' : OTHER_NAME_COLOR;
           ctx.textAlign = 'center'; ctx.fillText(label, tx, ty); ctx.textAlign = 'left';
         });
       lastEstimatedShown = estimatedShown;
