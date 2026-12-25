@@ -330,8 +330,9 @@ class EchoTiltBrowserTest(BrowserTestBase):
         for word in ('echo image', 'Option', 'Mac', 'Alt', 'Windows', 'drag', 'scroll'):
             self.assertIn(word, text)
         banner = self.page.locator('#modeBanner').inner_text()
-        for word in ('region', 'Fine position', 'Tilt', 'echo image', 'Option', 'Alt'):
+        for word in ('region', 'Fine position', 'Rotate'):
             self.assertIn(word, banner)
+        self.assertNotIn('Tilt', banner)   # チルトの説明は、画像の上の案内と詳しい説明の2か所だけ
         self.assertEqual(self.errors, [])
 
 
@@ -1148,6 +1149,52 @@ class AnatomyLoadingTest(BrowserTestBase):
         self.assertFalse(self.page.evaluate('firstEchoFrame.atlas'))
         self.assertFalse(self.page.is_visible('#anatomyError'))
         self.assertEqual(self.errors, [])
+
+
+class PhoneGuideTest(BrowserTestBase):
+    """スマホで公開URLを直接開いたら、PCで開く案内だけを出す。QRから開くプローブ画面・PC・タブレットは変えない。"""
+
+    def open_device(self, width, height, touch=True, query='', path='/web'):
+        self.errors, self.requests = [], []
+        self.context = self.browser.new_context(viewport={'width': width, 'height': height}, screen={'width': width, 'height': height},
+                                                is_mobile=touch, has_touch=touch)
+        self.page = self.context.new_page()
+        self.page.on('pageerror', lambda error: self.errors.append(str(error)))
+        self.page.on('request', lambda request: self.requests.append(request.url))
+        self.page.goto(self.base + path + query)
+        self.page.wait_for_timeout(700)
+
+    def test_phone_shows_only_the_guide(self):
+        for width, height in ((390, 844), (844, 390), (320, 568)):
+            with self.subTest(width=width, height=height):
+                self.open_device(width, height, query='?x=1')
+                self.assertTrue(self.page.is_visible('#phoneGuide'))
+                self.assertEqual(self.page.locator('#pcView, #mobileBlindRoot, canvas').count(), 0)
+                self.assertIn('PCで開いてください', self.page.inner_text('#pgLead'))
+                self.assertEqual(self.page.inner_text('#pgUrl'), self.base + '/web')
+                self.assertLessEqual(self.page.evaluate("document.getElementById('phoneGuide').scrollWidth"), width)
+                self.assertFalse([u for u in self.requests if 'abdomen_labels' in u])   # 解剖データ（約0.6 MB）は取りにいかない
+                self.page.click('#pgLang')
+                self.assertIn('Open this on a PC', self.page.inner_text('#pgLead'))
+                self.assertTrue(self.page.get_attribute('#pgReadme', 'href').endswith('/README.md'))
+                self.page.click('#pgCopy')
+                self.page.wait_for_timeout(100)
+                self.assertNotEqual(self.page.inner_text('#pgCopy'), 'Copy URL')
+                self.assertEqual(self.errors, [])
+                self.context.close()
+        self.context = self.browser.new_context()
+
+    def test_probe_page_pc_and_tablet_are_unchanged(self):
+        for name, width, height, touch, query, shown in (
+                ('probe', 390, 844, True, '?probe=local', '#mobileBlindRoot'), ('narrow pc window', 500, 800, False, '', '#pcView'),
+                ('tablet', 820, 1180, True, '', '#pcView')):
+            with self.subTest(name=name):
+                self.open_device(width, height, touch, query)
+                self.assertTrue(self.page.is_visible(shown))
+                self.assertEqual(self.page.locator('#phoneGuide').count(), 0)
+                self.assertEqual(self.errors, [])
+                self.context.close()
+        self.context = self.browser.new_context()
 
 
 class AtlasAnatomyTest(BrowserTestBase):

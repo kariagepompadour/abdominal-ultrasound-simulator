@@ -33,7 +33,7 @@ The images in this simulator are computed from one real CT, and how closely they
 - how thin structures such as the main pancreatic duct look (are they easier to see than in reality?)
 - anything that was hard to understand when using it for learning
 
-Please send feedback via [GitHub Issues](https://github.com/kariagepompadour/abdominal-ultrasound-simulator/issues). This is a personal project, so we cannot promise to reply to or act on every comment, but all feedback will be read and considered for future improvements.
+Please send feedback with the “📮 Feedback” button in the app or [this form](https://docs.google.com/forms/d/e/1FAIpQLSeFubPbCMs8x3hFxMKXE5KsN56Ke3uGzG4L-SAMbI5nE-nPog/viewform) (no account needed). This is a personal project, so we cannot promise to reply to or act on every comment, but all feedback will be read and considered for future improvements.
 
 ## Use
 
@@ -47,7 +47,7 @@ Please send feedback via [GitHub Issues](https://github.com/kariagepompadour/abd
    - **Rotate**: `Q` rotates the probe counterclockwise and `E` clockwise, as seen on the body marker (5° per press, repeats while held, up to ±90°). The Yaw slider changes the same angle.
    - **Tilt**: **on the echo image** on the right, hold `Option` on Mac or `Alt` on Windows and drag with the mouse. Up tilts the modeled beam toward the head, down toward the feet, left toward the patient's right, and right toward the patient's left. Release the mouse to keep the angle. Once a drag starts, it continues until the mouse is released, even if the key is released first. With the same key held, two-finger trackpad scrolling or the mouse wheel also tilts the beam, in the same direction as dragging the image the way the scroll would move it; add `Shift` to tilt left or right with a mouse wheel. While the key is held, the hint at the lower left of the echo image switches to a direction guide. The Pitch and Roll sliders change the same angles.
    - **Other**: `F` toggles FREEZE, `R` returns to the reference view, and holding `P` applies modeled compression.
-3. For optional phone control, open “Mobile Probe (QR)”. Compare the confirmation code on the phone and PC, then approve on the PC. A QR code alone cannot take control. PC tilt stays in effect until a new phone exploration starts.
+3. For optional phone control, open “Mobile Probe (QR)”. Compare the confirmation code on the phone and PC, then approve on the PC. A QR code alone cannot take control. PC tilt stays in effect until a new phone exploration starts. Opening the public URL directly on a phone shows only a short guide to open it on a PC, because the phone is the probe, not the screen.
 
 Phone control needs HTTPS and a browser with orientation sensor support. Render's free instance can take longer to respond after inactivity. Reloading the page or restarting the server requires a new QR code. The server holds pairing sessions in memory; image and 3D rendering run locally in each PC browser.
 
