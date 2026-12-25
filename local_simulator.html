@@ -375,7 +375,7 @@ const I18N = {
     spatialTitle: '🧭 相対チルトとビーム軸（模式図）',
     ruleHtml: `<strong>【PCの操作】</strong><br>
       ・<strong>部位の切替</strong>：<code>←</code>前の部位 ／ <code>→</code>・<code>Space</code>次の部位<br>
-      ・<strong>位置の微調整</strong>：<code>Shift</code>＋矢印で0.5 cmずつ（選んだ部位の±1.5 cm以内）／ボディマークをドラッグ<br>
+      ・<strong>位置の移動</strong>：<code>Shift</code>＋矢印で0.5 cmずつ（その部位の標準断面に届く範囲）／ボディマークをドラッグ<br>
       ・<strong>回転</strong>：<code>Q</code>＝反時計回り ／ <code>E</code>＝時計回り（ボディマーク上。1回5°、押し続けると連続、±90°まで）<br>
       ・<strong>チルト</strong>：右の<strong>エコー画像</strong>の上で、Macは<code>Option</code>、Windowsは<code>Alt</code>を押しながらマウスでドラッグ。上＝頭側、下＝尾側、左＝患者右、右＝患者左へビームを傾け、マウスを離すとその角度で止まる。ドラッグを始めた後は、キーを先に離してもマウスを離すまでチルトが続く。同じキーを押しながら、トラックパッドの2本指スクロールやマウスホイールでも傾けられる（画像を指でずらす向きと同じ。マウスホイールで左右に傾けるときは<code>Shift</code>も押す）。キー操作がうまくいかない場合は、左の「頭尾煽り」「左右煽り」スライダーでも同じ角度を変えられる<br>
       ・<strong>その他</strong>：<code>F</code>=FREEZE ／ <code>P</code>長押し=圧迫 ／ <code>R</code>=基準画像に戻す<br>
@@ -452,7 +452,7 @@ const I18N = {
     spatialTitle: '🧭 Relative Tilt and Beam Axis (Schematic)',
     ruleHtml: `<strong>[PC Controls]</strong><br>
       • <strong>Change region</strong>: <code>←</code> previous region / <code>→</code> or <code>Space</code> next region<br>
-      • <strong>Fine position</strong>: <code>Shift</code>+arrows move 0.5 cm per press (within ±1.5 cm of the selected region) / drag the body marker<br>
+      • <strong>Fine position</strong>: <code>Shift</code>+arrows move 0.5 cm per press (far enough to reach the standard views of the region) / drag the body marker<br>
       • <strong>Rotate</strong>: <code>Q</code> = counterclockwise / <code>E</code> = clockwise (as seen on the body marker; 5° per press, repeats while held, up to ±90°)<br>
       • <strong>Tilt</strong>: On the <strong>echo image</strong> on the right, hold <code>Option</code> on Mac or <code>Alt</code> on Windows and drag with the mouse. Up tilts the beam toward the head, down toward the feet, left toward patient right, and right toward patient left. Release the mouse to keep that angle. Once the drag starts, it continues until the mouse is released, even if the key is released first. With the same key held, two-finger trackpad scrolling or the mouse wheel also tilts the beam, in the direction the image would move when scrolled (add <code>Shift</code> to tilt left/right with a mouse wheel). If the key does not work, the Pitch and Roll sliders on the left change the same angles.<br>
       • <strong>Other</strong>: <code>F</code>=FREEZE / hold <code>P</code>=Press / <code>R</code>=return to the reference view<br>
@@ -662,6 +662,8 @@ function applyAnatomyZones() {
     if (!model) return;
     if (!atlas || !anchor) { view.pos = model.pos.slice(); view.steps.forEach((step, i) => { step.pose = { ...model.poses[i] }; }); return; }
     view.pos = anchor.pos.slice();
+    // 体の側面から当てる部位では、左右の座標は「前後へどれだけずらしたか」だけを表す。断面を選んだときと自分で動かしたときで同じ場所になるよう、部位の開始位置にそろえる
+    if (ZONE_PROBE_BASES[view.zone]) view.pos[0] = ZONE_STARTS[view.zone][0];
     const m0 = model.poses[0];
     view.steps.forEach((step, i) => {
       const m = model.poses[i];
@@ -722,17 +724,43 @@ const BODY_MARK_ANCHORS = {
   right_flank: [86, 96],
   left_flank: [192, 89]
 };
+// 標準断面を選んでいないときは、その部位の各標準断面の印（bodyMark）に近づくように、位置に応じて印を寄せる
+// （このCTの体での位置と、標準的な当て方の印とのずれを、近い断面ほど強くならす）。
 function bodyMarkFromModel(px, py) {
   const anchor = zoneBodyMarkAnchor();
   if (!anchor) return [143 + px * BODY_MARK_SCALE, 110 + py * BODY_MARK_SCALE];
   const [zx, zy] = zoneOrigin();
-  return [anchor[0] + (px - zx) * BODY_MARK_SCALE, anchor[1] + (py - zy) * BODY_MARK_SCALE];
+  const x = anchor[0] + (px - zx) * BODY_MARK_SCALE, y = anchor[1] + (py - zy) * BODY_MARK_SCALE;
+  if (state.textbookView) return [x, y];
+  const shift = (qx, qy) => {
+    let w = 0.05, ex = 0, ey = 0;
+    for (const id of TEXTBOOK_ORDER) {
+      const v = TEXTBOOK_VIEWS[id];
+      if (v.zone !== state.selectedZone) continue;
+      const k = Math.exp(-((qx - v.pos[0]) ** 2 + (qy - v.pos[1]) ** 2) / 18);
+      w += k;
+      ex += k * (v.bodyMark[0] - anchor[0] - (v.pos[0] - zx) * BODY_MARK_SCALE);
+      ey += k * (v.bodyMark[1] - anchor[1] - (v.pos[1] - zy) * BODY_MARK_SCALE);
+    }
+    return [ex / w, ey / w];
+  };
+  const here = shift(px, py), start = shift(zx, zy), k0 = Math.exp(-((px - zx) ** 2 + (py - zy) ** 2) / 18);   // 開始位置では印を動かさない
+  return [x + here[0] - start[0] * k0, y + here[1] - start[1] * k0];
 }
+// 印のドラッグ：動かせる範囲の中で、印がカーソルに最も近くなる接触位置
 function modelFromBodyMark(x, y) {
-  const anchor = zoneBodyMarkAnchor();
-  if (!anchor) return [(x - 143) / BODY_MARK_SCALE, (y - 110) / BODY_MARK_SCALE];
-  const [zx, zy] = zoneOrigin();
-  return [zx + (x - anchor[0]) / BODY_MARK_SCALE, zy + (y - anchor[1]) / BODY_MARK_SCALE];
+  const now = bodyMarkFromModel(state.px, state.py);
+  if (Math.hypot(now[0] - x, now[1] - y) < 1.5) return [state.px, state.py];   // 印の上を押しただけでは動かさない
+  const r = zoneRange(); let best = null;
+  const scan = (x0, x1, y0, y1) => { for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) {
+    const px = x0 + (x1 - x0) * i / 24, py = y0 + (y1 - y0) * j / 24, [mx, my] = bodyMarkFromModel(px, py);
+    const d = (mx - x) ** 2 + (my - y) ** 2 + ((px - state.px) ** 2 + (py - state.py) ** 2);   // 同じくらいなら今の位置に近い方
+    if (!best || d < best.d) best = { d, px, py };
+  } };
+  scan(r.minX, r.maxX, r.minY, r.maxY);
+  const hx = (r.maxX - r.minX) / 24, hy = (r.maxY - r.minY) / 24, { px, py } = best;
+  scan(px - hx, px + hx, py - hy, py + hy);
+  return [best.px, best.py];
 }
 const ZONE_KEY_STEP_CM = 0.5;
 
@@ -2202,18 +2230,20 @@ function sampleSchemaScene(scene, lCm, aCm) {
   }
   return { val: 68, shadow: 0, enhance: 0, organKey: null };
 }
-// 定位置（教本断面の基本の位置・角度）からのずれで、シェーマ準拠の像の割合を決める。
-// 位置 0.4 cm・角度 3° 程度までは教本の像のまま、位置 1.2 cm・角度 8〜10° で3Dモデルの像だけになる。
+// 標準断面の定位置からのずれ（0＝ぴったり、1＝位置 1.2 cm・回転 10°・傾き 8°）。
+// SCHEMA_ENTER 以内に当てると標準断面の像が出て、SCHEMA_LEAVE を超えると実CTの像になる。2つの像は混ぜない（二重写しにしない）。
+// 出るときと離れるときの境をずらし、境目の手ぶれで像が行き来しないようにする。
+const SCHEMA_ENTER = 0.6, SCHEMA_LEAVE = 0.85;   // 傾きで約 5° と 7°、回転で 6° と 8.5°、位置で 0.7 cm と 1.0 cm
+let activeSchemaId = null;
 // 断面の段階（傾け）ごとのシェーマ：基本の段階は SCHEMA_SCENES[断面]、ほかの段階は SCHEMA_SCENES['断面:段階']。
 function schemaKey(viewId, stepId) { return !stepId || stepId === 'base' ? viewId : `${viewId}:${stepId}`; }
-function schemaWeightFor(view, step) {
+function schemaDistance(view, step) {
   const base = (step || view.steps[0]).pose;
-  const D = Math.max(Math.hypot(state.px - view.pos[0], state.py - view.pos[1]) / 1.2,
-    Math.abs(state.yaw - base.yaw) / 10, Math.abs(state.pitch - base.pitch) / 8, Math.abs(state.roll - base.roll) / 8);
-  if (D <= 0.35) return 1;
-  if (D >= 1) return 0;
-  const t = (1 - D) / 0.65;
-  return t * t * (3 - 2 * t);
+  // 定位置の回転が手で回せる範囲（±90°）を少し超える断面は、範囲の端まで回せば合ったとみなす
+  const reach = Math.max(-90, Math.min(90, base.yaw)), lo = Math.min(reach, base.yaw), hi = Math.max(reach, base.yaw);
+  const yawOff = Math.max(0, lo - state.yaw, state.yaw - hi);
+  return Math.max(Math.hypot(state.px - view.pos[0], state.py - view.pos[1]) / 1.2,
+    yawOff / 10, Math.abs(state.pitch - base.pitch) / 8, Math.abs(state.roll - base.roll) / 8);
 }
 const schemaDisabled = urlParams.get('schema') === 'off'; // 確認用：シェーマ準拠の像を出さず実CTだけを見る
 function activeSchema() {
@@ -2225,31 +2255,30 @@ function activeSchema() {
     for (const step of view.steps) {
       const key = schemaKey(id, step.id);
       if (!SCHEMA_SCENES[key]) continue;
-      const w = schemaWeightFor(view, step);
-      // 同じ位置に複数の断面があるときは、いま選んでいる断面・段階を優先する。
-      const pref = id === state.textbookView ? (step.id === (state.textbookStep || 'base') ? 2e-3 : 1e-3) : 0;
-      if (w > 0 && (!best || w + pref > best.w + best.pref)) best = { id: key, view: id, step: step.id, scene: SCHEMA_SCENES[key], w, pref };
+      const D = schemaDistance(view, step), shown = key === activeSchemaId;
+      if (D > (shown ? SCHEMA_LEAVE : SCHEMA_ENTER)) continue;
+      // いちばん近い断面の像を出す。同じ位置に複数の断面があるときは、いま選んでいる断面・段階を優先する。
+      const rank = -D + (shown ? 0.1 : 0) + (id === state.textbookView ? (step.id === (state.textbookStep || 'base') ? 0.12 : 1e-3) : 0);
+      if (!best || rank > best.rank) best = { id: key, view: id, step: step.id, scene: SCHEMA_SCENES[key], w: 1, rank };
     }
   }
+  activeSchemaId = best && best.id;
   return best;
 }
-// エコーの1点：3Dモデルとシェーマ準拠の像を割合 w で混ぜる。構造名（fid）は割合の大きい方を使う。
+// エコーの1点：標準断面の像を出しているとき（schema あり）はその像、そうでなければ実CT（3Dモデル）の像。
 function sampleEchoPoint(origin, frame, lCm, aCm, respY, schema) {
   const sS = schema ? sampleSchemaScene(schema.scene, lCm, aCm) : null;
-  if (sS && schema.w >= 1) return sS;
-  if (schema && schema.w >= 1 && aCm < 1.3) {
+  if (sS) return sS;
+  if (schema && aCm < 1.3) {
     // シェーマの像のときは、皮膚・皮下（実CT）の肋骨やガスの陰影を持ち込まない（見せたい陰影はシェーマ側で描く）。
     const n = sampleVolume(origin[0] + frame.ux * lCm + frame.bx * aCm, origin[1] + frame.uy * lCm + frame.by * aCm + respY, origin[2] + frame.uz * lCm + frame.bz * aCm);
     if (atlasReady() && aCm < 0.25) return { val: 150, shadow: 0, enhance: 0, organKey: null };
     return n.shadow > 0 || n.val > 175 ? { val: aCm < 0.8 ? 62 : 92, shadow: 0, enhance: 0, organKey: null } : n;
   }
   // 実CTの解剖では、探触子の直下 2.5 mm を皮膚の明るい層として描く
-  if (atlasReady() && aCm < 0.25 && !sS) return { val: 150, shadow: 0, enhance: 0, organKey: null };
+  if (atlasReady() && aCm < 0.25) return { val: 150, shadow: 0, enhance: 0, organKey: null };
   const s3 = sampleVolume(origin[0] + frame.ux * lCm + frame.bx * aCm, origin[1] + frame.uy * lCm + frame.by * aCm + respY, origin[2] + frame.uz * lCm + frame.bz * aCm);
-  if (!sS) return s3;
-  const w = schema.w, main = w >= 0.5 ? sS : s3;
-  return { val: w * sS.val + (1 - w) * s3.val, shadow: w * sS.shadow + (1 - w) * s3.shadow, enhance: w * sS.enhance + (1 - w) * s3.enhance,
-    organKey: main.organKey, segmentKey: main.segmentKey, fid: main.fid };
+  return s3;
 }
 
 function updateZoneUI() {
@@ -2260,8 +2289,8 @@ function updateZoneUI() {
     document.getElementById(id).classList.toggle('active', state.selectedZone === zone);
   });
   document.getElementById('bodyStepHint').textContent = ja
-    ? `接触位置は${name}の開始目安。Shift＋矢印またはドラッグで各${ZONE_ADJUST_CM} cm以内を調整。`
-    : `Approximate ${name} start point. Shift+arrows or drag within ${ZONE_ADJUST_CM} cm.`;
+    ? `接触位置は${name}の開始目安。Shift＋矢印またはドラッグで動かします。`
+    : `Approximate ${name} start point. Move with Shift+arrows or drag.`;
   const view = state.textbookView && TEXTBOOK_VIEWS[state.textbookView];
   document.getElementById('bodyOverlayTitle').textContent = (ja ? 'ボディマーク：' : 'Body marker: ') + (view ? (ja ? view.ja : view.en) : name);
   updateViewStatus();
@@ -2313,12 +2342,16 @@ function zoneBodyMarkAnchor() {
   const view = state.textbookView && TEXTBOOK_VIEWS[state.textbookView];
   return view && view.zone === state.selectedZone ? view.bodyMark : BODY_MARK_ANCHORS[state.selectedZone];
 }
+// 手で動かせる範囲：部位の開始位置と、その部位の標準断面すべての位置を含み、その外側に ZONE_ADJUST_CM の余裕。
+// （どの標準断面にも、ボタンを使わず自分で動かしてたどり着けるように）
+function zoneRange() {
+  const points = [zoneOrigin(), ZONE_STARTS[state.selectedZone]].concat(TEXTBOOK_ORDER.map(id => TEXTBOOK_VIEWS[id]).filter(v => v.zone === state.selectedZone).map(v => v.pos));
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  return { minX: Math.min(...xs) - ZONE_ADJUST_CM, maxX: Math.max(...xs) + ZONE_ADJUST_CM, minY: Math.min(...ys) - ZONE_ADJUST_CM, maxY: Math.max(...ys) + ZONE_ADJUST_CM };
+}
 function clampZonePos(x, y) {
-  const [cx, cy] = zoneOrigin();
-  return clampPos(
-    Math.max(cx - ZONE_ADJUST_CM, Math.min(cx + ZONE_ADJUST_CM, x)),
-    Math.max(cy - ZONE_ADJUST_CM, Math.min(cy + ZONE_ADJUST_CM, y))
-  );
+  const r = zoneRange();
+  return clampPos(Math.max(r.minX, Math.min(r.maxX, x)), Math.max(r.minY, Math.min(r.maxY, y)));
 }
 function nudgeZonePosition(dx, dy) {
   if (state.frozen) toggleFreeze();
@@ -5268,7 +5301,7 @@ function classifyWheelInertia(e) {
   const magnitude = Math.max(Math.abs(dx), Math.abs(dy));
   const vertical = Math.abs(dy) >= Math.abs(dx);
   const sign = (vertical ? 'y' : 'x') + Math.sign(vertical ? dy : dx);
-  const now = performance.now();
+  const now = e.timeStamp;   // 操作が起きた時刻（描画で処理が待たされても、間隔を正しく計る）
   if (!wheelMotion || now - wheelMotion.last > 300 || sign !== wheelMotion.sign) {
     wheelMotion = { last: now, sign, previous: magnitude, peak: magnitude, decreasing: 0, inertia: false };
     return false;
@@ -5327,7 +5360,7 @@ if (INPUT_DEBUG) {
     panel.textContent = [header, ...(lines.length ? lines : ['scroll on the echo image (with and without Option/Alt)'])].join('\n');
   };
   echoCanvas.addEventListener('wheel', e => {
-    const now = performance.now();
+    const now = e.timeStamp;
     const tilting = isWheelTiltEvent(e);
     const applied = tilting && !lastWheelInertiaIgnored;
     const delta = applied ? wheelTiltDelta(e) : { pitch: 0, roll: 0, capped: false };

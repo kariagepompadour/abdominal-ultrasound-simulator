@@ -671,15 +671,16 @@ class BodyMarkPositionTest(BrowserTestBase):
         self.assertEqual(self.page.locator('#btnPreBladder').count(), 0)
         self.assertNotIn('pelvis_bladder', self.state('ZONE_ORDER'))
 
-    def test_nudge_moves_marker_by_the_same_scale_and_round_trips(self):
+    def test_nudge_moves_marker_the_same_way_and_round_trips(self):
         for zone in ('epigastric', 'subcostal_gb', 'right_intercostal', 'right_flank', 'left_flank'):
             with self.subTest(zone=zone):
                 self.select(zone)
                 x0, y0 = self.marker()
                 self.page.keyboard.press('Shift+ArrowUp')
                 x1, y1 = self.marker()
-                self.assertAlmostEqual(x1, x0)
-                self.assertAlmostEqual(y1, y0 - 0.5 * 8.5)
+                # 頭側へ動かすと印も頭側へ（標準断面の印へ寄せる分だけ、縮尺は少し変わる）
+                self.assertLess(abs(x1 - x0), 4)
+                self.assertTrue(1 < y0 - y1 < 9, y0 - y1)
                 back = self.state('modelFromBodyMark(...bodyMarkFromModel(state.px, state.py))')
                 now = self.state('[state.px, state.py]')
                 self.assertAlmostEqual(back[0], now[0])
@@ -885,14 +886,19 @@ class TextbookViewTest(BrowserTestBase):
                     self.assertEqual(missing, [])
         self.assertEqual(self.errors, [])
 
-    def test_textbook_position_shows_the_schema_and_leaving_it_moves_to_the_3d_model(self):
+    def test_standard_image_appears_near_its_position_without_mixing(self):
+        # 定位置の近くでは標準断面の像、離れると実CT（模式モデル）の像。混ぜた像は出さず、境目では行き来しない
         self.page.evaluate("selectTextbookView('liver_ic')")
-        self.assertEqual(self.state('activeSchema().w'), 1)
-        self.page.evaluate("state.yaw += 5")
-        w = self.state('activeSchema().w')
-        self.assertTrue(0 < w < 1, w)
-        self.page.evaluate("state.yaw += 15")
-        self.assertIsNone(self.state('activeSchema()'))
+        shown = lambda d: self.page.evaluate(f"(() => {{ state.pitch = TEXTBOOK_VIEWS.liver_ic.steps[0].pose.pitch - {d}; const a = activeSchema(); return a && [a.id, a.w]; }})()")
+        self.assertEqual(shown(0), ['liver_ic', 1])
+        self.assertEqual(shown(6), ['liver_ic', 1])      # 離れるときは約7°まで
+        self.assertIsNone(shown(8))
+        self.assertIsNone(shown(6))                       # 近づくときは約5°から
+        self.assertEqual(shown(4), ['liver_ic', 1])
+        # ボタンを使わず自分で当てても、正しい位置と角度なら標準断面の像が出る
+        self.page.evaluate("""(() => { const v = TEXTBOOK_VIEWS.liver_hv, b = v.steps[0].pose; selectZone(v.zone);
+          Object.assign(state, { px: v.pos[0] + 0.3, py: v.pos[1], yaw: b.yaw + 3, pitch: b.pitch - 3, roll: b.roll + 2 }); })()""")
+        self.assertEqual(self.state('[state.textbookView, activeSchema().id]'), [None, 'liver_hv'])
         # 傾けの段階（教本の走査法の写真）は3Dモデルで描く。
         self.page.evaluate("selectTextbookView('liver_pv', 'head')")
         self.assertIsNone(self.state('activeSchema()'))
@@ -1368,6 +1374,28 @@ class AtlasAnatomyTest(BrowserTestBase):
         self.assertEqual(self.page.evaluate("[ATLAS_LOOK[59][4], ATLAS_LOOK[4][4]]"), ['ribShadow', 'spine'])
         self.assertEqual(self.errors, [])
 
+    def test_every_standard_image_can_be_reached_by_hand(self):
+        # 標準断面のボタンを使わず、部位を選んでキー（0.5 cm・5°刻み）と傾きだけで動かして、どの標準断面の像も出せる
+        self.open_atlas()
+        result = self.page.evaluate("""() => TEXTBOOK_ORDER.map(id => {
+          const v = TEXTBOOK_VIEWS[id], b = v.steps[0].pose; selectZone(v.zone);
+          for (let i = 0; i < 40; i++) {
+            const dx = v.pos[0] - state.px, dy = v.pos[1] - state.py;
+            if (Math.abs(dx) > 0.25) nudgeZonePosition(Math.sign(dx), 0);
+            if (Math.abs(dy) > 0.25) nudgeZonePosition(0, Math.sign(dy));
+          }
+          state.yaw = Math.max(-90, Math.min(90, Math.round((b.yaw - state.yaw) / 5) * 5 + state.yaw));
+          state.pitch = Math.max(-60, Math.min(60, Math.round(b.pitch))); state.roll = Math.max(-60, Math.min(60, Math.round(b.roll)));
+          const a = activeSchema(), hand = probeOrigin(), mark = bodyMarkFromModel(state.px, state.py);
+          selectTextbookView(id); const button = probeOrigin();
+          return { id, shown: a && a.view, apart: Math.hypot(...hand.map((h, i) => h - button[i])), mark: Math.hypot(mark[0] - v.bodyMark[0], mark[1] - v.bodyMark[1]) }; })""")
+        for item in result:
+            with self.subTest(view=item['id']):
+                self.assertEqual(item['shown'], item['id'])
+                self.assertLess(item['apart'], 0.8)    # ボタンで置いた場所と同じ所（cm）
+                self.assertLess(item["mark"], 30)      # 体表の印も、ボタンで置いたときの印の近く（286×240 の図の上）
+        self.assertEqual(self.errors, [])
+
     def test_hard_findings_table_matches_the_real_ct(self):
         # 「この例では定位置の断面に入りにくい（△）」の表が、模式図オフの定位置で実際に見えない所見と一致する
         self.open_atlas('?anatomy=atlas&schema=off')
@@ -1543,7 +1571,7 @@ class AtlasAnatomyTest(BrowserTestBase):
         self.assertEqual(self.page.evaluate("TEXTBOOK_VIEWS.liver_hv.pos"), [-0.6, 0.2])
         self.page.evaluate("() => { anatomyMode = 'atlas'; refreshAnatomy(); }")
         self.assertEqual(self.page.evaluate("() => [state.px, state.py, state.yaw, state.pitch, state.roll, ZONE_PROBE_BASES.right_intercostal.depth]"), atlas_view)
-        self.assertEqual([round(v, 2) for v in atlas_view], [-4.49, 4.41, 34.1, -23, 16.9, 7.86])
+        self.assertEqual([round(v, 2) for v in atlas_view], [-6, 4.41, 34.1, -23, 16.9, 7.86])
 
     def test_atlas_data_and_license_are_served(self):
         self.open_atlas()
