@@ -1380,7 +1380,7 @@ function drawTextbookSchema(id, canvas) {
       g.beginPath(); g.ellipse(...P(p.c), p.r[0] * k, p.r[1] * k, p.rot || 0, 0, Math.PI * 2);
       g.fillStyle = color; g.fill();
     } else if (p.t === 'bone') {
-      g.beginPath(); g.arc(...P(p.c), p.r * k, Math.PI, 0); g.strokeStyle = color; g.lineWidth = 1.6; g.stroke();
+      const f = p.figure || p; g.beginPath(); g.arc(...P(f.c), f.r * k, Math.PI, 0); g.strokeStyle = color; g.lineWidth = 1.6; g.stroke();
     } else if (p.t === 'boneLine') {
       g.beginPath(); g.moveTo(...P(p.pts[0])); g.lineTo(...P(p.pts[1])); g.strokeStyle = color; g.lineWidth = 2; g.stroke();
     }
@@ -1432,6 +1432,7 @@ function drawTextbookSchema(id, canvas) {
 function schemaLine(a, b) { // 2点を通る直線 y(x)
   return x => a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
 }
+const SPINE_RADIUS_CM = 2.4, BONE_SHADOW = 0.8;   // 椎体の半径と、椎体の奥の影の濃さ（真っ黒にはしない）
 const SCHEMA_SCENES = {
   liver_hv: {
     s: 0.021, cx: 480, top: 30,
@@ -1572,7 +1573,7 @@ Object.assign(SCHEMA_SCENES, {
       { t: 'ell', c: [262, 318], r: [22, 22], kind: 'sinus', fid: 'cec' },
       { t: 'ell', c: [262, 312], r: [66, 82], kind: 'kidney', fid: 'lk' },
       { t: 'poly', kind: 'spleen', fid: 'spleen', pts: [[118,80],[320,74],[322,230],[330,330],[310,388],[180,392],[175,240],[170,175],[150,135],[125,100]] },
-      { t: 'poly', kind: 'lung', fid: 'lungGas', pts: [[322,74],[445,74],[445,410],[330,410],[330,330],[322,230]] },
+      { t: 'poly', kind: 'lung', fid: 'lungGas', pts: [[322,74],[900,74],[900,900],[352,900],[336,430],[330,330],[322,230]] },
       { t: 'poly', kind: 'gas', fid: 'fundusGas', pts: [[0,85],[60,85],[118,90],[150,135],[170,175],[175,240],[178,410],[0,410]] }
     ]
   },
@@ -1586,7 +1587,7 @@ Object.assign(SCHEMA_SCENES, {
       { t: 'ell', c: [375, 150], r: [100, 28], rot: -0.2, kind: 'sinus', fid: 'cec' },
       { t: 'ell', c: [340, 160], r: [178, 70], rot: -0.12, kind: 'kidney', fid: 'lk' },
       { t: 'poly', kind: 'spleen', fid: 'spleen', pts: [[62,58],[520,58],[520,95],[420,85],[320,95],[250,115],[170,150],[100,215],[60,268]] },
-      { t: 'poly', kind: 'lung', fid: 'lungGas', pts: [[0,58],[62,58],[60,268],[0,275]] }
+      { t: 'poly', kind: 'lung', fid: 'lungGas', pts: [[-400,58],[62,58],[60,268],[48,900],[-400,900]] }
     ]
   },
   bil_ep: {
@@ -2076,7 +2077,7 @@ Object.assign(SCHEMA_SCENES, {
       { t: 'tube', pts: [[48, 262, 17], [120, 258, 16], [200, 252, 12]], kind: 'pv', fid: 'pv' },
       { t: 'tube', pts: [[-100, 345, 22], [60, 330, 22], [200, 305, 20]], kind: 'ivc', fid: 'ivc' },
       { t: 'poly', kind: 'gas', fid: 'duodBulb', pts: [[205,150],[255,105],[260,400],[205,400]] },
-      { t: 'poly', kind: 'panc', fid: 'pancHead', pts: [[262,200],[360,200],[360,272],[262,282]] },
+      { t: 'poly', kind: 'panc', fid: 'pancHead', pts: [[258,206],[284,196],[318,197],[346,206],[362,224],[364,244],[350,264],[322,276],[290,283],[258,280]] },
       { t: 'poly', kind: 'liver', pts: [[-420,60],[820,60],[820,100],[260,100],[205,150],[205,340],[-420,350]] }
     ]
   }
@@ -2117,6 +2118,12 @@ Object.values(SCHEMA_SCENES).forEach(scene => {
   });
   scene.prims.unshift(...extra);
   // 当たり判定を速くするため、各図形の外接矩形を持つ。
+  // 椎体：見本図の円は大きめの模式なので、エコー像では実際の椎体の幅（約 4.4 cm）までにする。探触子に向いた手前の面の位置は変えない
+  scene.prims = scene.prims.map(p => {
+    if (p.t !== 'bone' || p.r * scene.s <= SPINE_RADIUS_CM) return p;
+    const l = (p.c[0] - scene.cx) * scene.s, a = 1.5 + (p.c[1] - scene.top) * scene.s + 5, n = Math.hypot(l, a), r = SPINE_RADIUS_CM / scene.s, move = p.r - r;
+    return { ...p, c: [p.c[0] - l / n * move, p.c[1] - a / n * move], r, figure: { c: p.c, r: p.r } };
+  });
   setSchemaBoxes(scene.prims, scene.s);
 });
 function setSchemaBoxes(prims, s) {
@@ -2241,16 +2248,19 @@ function sampleSchemaScene(scene, lCm, aCm) {
       continue;
     }
     if (p.t === 'bone') {
-      const d = Math.hypot(x - p.c[0], y - p.c[1]);
-      if (d >= p.r) continue;
-      // 椎体：探触子に向いた手前の面だけが白い弧に見え、その奥はすべて音響陰影になる（円の輪郭や黒い球には描かない）
-      const beam = Math.hypot(lCm, aCm + PROBE_RADIUS_CM), facing = -((x - p.c[0]) * lCm + (y - p.c[1]) * (aCm + PROBE_RADIUS_CM)) / (Math.max(1e-6, d) * beam);
-      if ((p.r - d) * s < 0.28 && facing > 0.12) return { val: 110 + 130 * Math.min(1, facing * 1.25), shadow: 0, enhance: 0, organKey: 'spine', fid: p.fid };
-      return { val: 68, shadow: 1.0, enhance: 0, organKey: null, fid: null };
+      // 椎体：探触子に向いた手前の面だけが、幅の広いなだらかな弧として明るく見え、その奥は影になる。
+      // 円の縁を一様な線でなぞると石灰化した血管のように見えるので、中央を厚く明るく、両端は薄く消えるように描く。
+      const half = p.r * s, bl = (p.c[0] - scene.cx) * s, ba = 1.5 + (p.c[1] - scene.top) * s + 5, bn = Math.hypot(bl, ba), dl = bl / bn, da = ba / bn;
+      const ql = lCm - bl, qa = aCm + 5 - ba, u = (ql * da - qa * dl) / half, v = ql * dl + qa * da + half;   // u：面に沿う向き（±1 が端）、v：手前の面からの深さ cm
+      if (Math.abs(u) >= 1) continue;
+      const edge = u * u, top = half * 0.36 * edge * (0.6 + 0.4 * edge) + 0.05 * Math.sin(u * 9 + 1) + 0.03 * Math.sin(u * 23), thick = 0.42 * (1 - 0.75 * edge);
+      if (v < top || v > half * 2) continue;
+      if (v < top + thick) { const f = (v - top) / thick; return { val: (245 - 130 * edge) * (1 - 0.45 * f), shadow: 0, enhance: 0, organKey: 'spine', fid: p.fid }; }
+      return { val: 68, shadow: BONE_SHADOW * (1 - 0.35 * edge * edge), enhance: 0, organKey: null, fid: null };
     }
     if (p.t === 'boneLine') {
       const h = tubeHit({ pts: p.pts.map(q => [q[0], q[1], 0]) }, x, y);
-      if (h.d * s < 0.12) return { val: 210, shadow: 1.0, enhance: 0, organKey: 'spine', fid: p.fid };
+      if (h.d * s < 0.12) return { val: 210, shadow: BONE_SHADOW, enhance: 0, organKey: 'spine', fid: p.fid };
       continue;
     }
     if (p.t === 'poly' && p.kind && p.kind !== 'liver') {
@@ -2337,7 +2347,7 @@ function ctOnlySteps(zone) {
 // 実CTのガス・肋骨の影と肺の強い反射は、標準断面へ導く妨げになるので薄くする（形がわかる程度に残す）
 const QUIET_FIDS = new Set(['colon', 'bowel', 'stomachGas', 'antrum', 'duod', 'duodBulb', 'gas', 'lungGas', 'diaphragm']);
 function quietCt(s, aCm) {
-  if (aCm > MORPH_SKIN && s.val === 0 && !s.fid) return { ...s, val: 68 };   // 体の外は黒く抜かず、標準断面と同じ地の色にする
+  if (s.val === 0 && !s.fid) return { ...s, val: aCm > MORPH_SKIN ? 68 : aCm < 0.8 ? 62 : 92 };   // 体の外は黒く抜かず、標準断面と同じ地の色にする
   if (s.shadow > 0.3 && s.fid === 'ribShadow') return { ...s, val: 120, shadow: 0.03 };
   if (!(QUIET_FIDS.has(s.fid) || s.organKey === 'gas' || s.reverb)) return s;
   const gas = s.shadow > 0.3 || s.fid === 'lungGas' || s.reverb;
@@ -2518,7 +2528,7 @@ function sampleEchoPoint(origin, frame, lCm, aCm, respY, schema) {
     // シェーマの像のときは、皮膚・皮下（実CT）の肋骨やガスの陰影を持ち込まない（見せたい陰影はシェーマ側で描く）。
     const n = sampleVolume(origin[0] + frame.ux * lCm + frame.bx * aCm, origin[1] + frame.uy * lCm + frame.by * aCm + respY, origin[2] + frame.uz * lCm + frame.bz * aCm);
     if (atlasReady() && aCm < 0.25) return { val: 150, shadow: 0, enhance: 0, organKey: null };
-    return n.shadow > 0 || n.val > 175 ? { val: aCm < 0.8 ? 62 : 92, shadow: 0, enhance: 0, organKey: null } : n;
+    return n.shadow > 0 || n.val > 175 || (n.val === 0 && !n.fid) ? { val: aCm < 0.8 ? 62 : 92, shadow: 0, enhance: 0, organKey: null } : n;
   }
   // 実CTの解剖では、探触子の直下 2.5 mm を皮膚の明るい層として描く
   if (atlasReady() && aCm < 0.25) return { val: 150, shadow: 0, enhance: 0, organKey: null };
@@ -5259,6 +5269,12 @@ function lungReverb(dCm, pleuraCm) {
 // 鏡面像の強さ：肝・脾の中を通った長さ（cm）が 0.5 以下は A ラインだけ、2.5 以上は鏡面像だけ
 function diaphragmMirrorWeight(parenCm) { return Math.min(1, Math.max(0, (parenCm - 0.5) / 2)); }
 // プローブを動かしている間は、深さ方向の組織の計算を1つおきにして軽くする（粒＝スペックルは全部計算する）。止めて 0.25 秒たつと全部計算する。
+// 名前の位置：構造の中心。中心がその構造の上にないとき（左右の腎に分かれた髄質など）は、いちばん近いその構造の上に置く
+function labelPoint(acc) {
+  const x = acc.sumX / acc.count, y = acc.sumY / acc.count; let best = Infinity, bx = x, by = y;
+  for (let i = 0; i < acc.pts.length; i += 2) { const d = (acc.pts[i] - x) ** 2 + (acc.pts[i + 1] - y) ** 2; if (d < best) { best = d; bx = acc.pts[i]; by = acc.pts[i + 1]; } }
+  return best > 400 ? [bx, by] : [x, y];
+}
 let echoPoseKey = '', echoMovedAt = -1e9;
 function probeIsMoving() {
   const key = [state.px, state.py, state.yaw, state.pitch, state.roll, state.selectedZone].join(), now = performance.now();
@@ -5314,7 +5330,8 @@ function renderEcho(time) {
         } else if (s.organKey === 'liverRt' || s.organKey === 'liverLt' || s.organKey === 'spleen' || s.segmentKey) parenCm += ECHO_DEPTH_CM / (NUM_SAMPLES - 1);
         if (s.fid && (rIdx & 3) === 0 && (sIdx & 3) === 0 && !(realisticEcho && rayShadow >= 0.5 && s.shadow < 0.5)) {
           const rPx = rMin + frac * (rMax - rMin);
-          const acc = findingCentroids.get(s.fid) || { sumX: 0, sumY: 0, count: 0 };
+          const acc = findingCentroids.get(s.fid) || { sumX: 0, sumY: 0, count: 0, pts: [] };
+          acc.pts.push(apexX + rPx * Math.sin(th), apexY + rPx * Math.cos(th));
           acc.sumX += apexX + rPx * Math.sin(th); acc.sumY += apexY + rPx * Math.cos(th); acc.count++;
           findingCentroids.set(s.fid, acc);
         }
@@ -5329,8 +5346,8 @@ function renderEcho(time) {
         if (s.fid === 'spine' && s.shadow >= 0.8 && rayShadow < 0.5 && boneIdx < 0) boneIdx = sIdx;
         const onSurface = boneIdx >= 0 && sIdx - boneIdx < 6 && s.fid === 'spine';
         if (onSurface) s = { ...s, val: 225 };
-        else if (boneIdx >= 0) rayShadow = 1;
-        if (!onSurface && s.shadow > rayShadow) rayShadow = s.shadow;
+        else if (boneIdx >= 0) rayShadow = Math.max(rayShadow, BONE_SHADOW);
+        if (!onSurface && s.shadow > rayShadow) rayShadow = s.fid === 'spine' ? Math.max(rayShadow, BONE_SHADOW) : s.shadow;
         // 後方エコーの増強：液体の中を通った距離に応じて強くするが、1つの液体の区間で数えるのは 2.5 cm まで
         // （血管が走査線とほぼ平行に走ると、その奥だけが帯状に明るくなるのを防ぐ）。
         if (s.enhance > 0) { if (runSamples++ < ENHANCE_RUN_SAMPLES) rayEnhance = Math.min(0.45, rayEnhance + s.enhance * 0.014); } else runSamples = 0;
@@ -5405,7 +5422,7 @@ function renderEcho(time) {
         .sort((a, b) => rank(a) - rank(b))
         .forEach(([fid, acc]) => {
           const label = findingTag(fid), segment = FINDING_DEFS[fid].segment;
-          const tx = acc.sumX / acc.count, ty = acc.sumY / acc.count;
+          const at = labelPoint(acc), tx = at[0], ty = at[1] + (fid === 'spine' ? 26 : 0);   // 椎体の名前は白い面を隠さないよう、奥の影の中に書く
           const box = { x: tx - ctx.measureText(label).width / 2 - 3, y: ty - 11, w: ctx.measureText(label).width + 6, h: 15 };
           if (placed.some(o => box.x < o.x + o.w + 2 && box.x + box.w + 2 > o.x && box.y < o.y + o.h + 2 && box.y + box.h + 2 > o.y)) return;
           placed.push(box);

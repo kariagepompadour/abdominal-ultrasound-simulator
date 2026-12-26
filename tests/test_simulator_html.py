@@ -1521,7 +1521,13 @@ class AtlasAnatomyTest(BrowserTestBase):
                   return [mid - r + 0.1, mid, mid + r - 0.1, mid - r + 1].map(a => sampleSchemaScene(sc, l, a)); }""", view)
                 self.assertGreater(front['val'], 180); self.assertEqual(front['shadow'], 0)
                 for s in (inside, back, below):
-                    self.assertEqual(s['shadow'], 1); self.assertLess(s['val'], 100)
+                    self.assertGreaterEqual(s['shadow'], 0.7); self.assertLess(s['val'], 100)
+
+    def test_spine_is_not_wider_than_a_real_vertebra(self):
+        self.open_atlas()
+        widths = self.page.evaluate("Object.values(SCHEMA_SCENES).flatMap(sc => sc.prims.filter(p => p.t === 'bone').map(p => 2 * p.r * sc.s))")
+        self.assertGreater(len(widths), 5)
+        self.assertLessEqual(max(widths), 5)
 
     def test_moving_between_standard_views_never_jumps(self):
         # 標準断面から標準断面へ動かしても像が急に切り替わらない（1/80 ずつ動かしたときの画面の明るさの平均の変化。以前は 40 を超えていた）
